@@ -192,12 +192,14 @@ impl Power {
         let ([mut u], _) = self.curve.closed.block(x);
         let mut out = [0.0f32; TICK];
         for last in [false, true] {
-            let ([v, _], slope) = self.curve.vi.block(&u);
+            let ([mut v, mut i], [dv, di]) = self.curve.vi.block(&u);
             for n in 0..TICK {
-                let (v, left) = ceiling(v[n], sag[n]);
-                u[n] -= (u[n] - x[n] + BETA_NFB * v) / larger(1.0 + BETA_NFB * left * slope[n], 0.05);
+                let (y, left) = ceiling(v[n], sag[n]);
+                let step = (x[n] - BETA_NFB * y - u[n]) / larger(1.0 + BETA_NFB * left * dv[n], 0.05);
+                u[n] += step;
+                v[n] += dv[n] * step;
+                i[n] += di[n] * step;
             }
-            let ([v, i], _) = self.curve.vi.block(&u);
             // B+ sags with the average current (rectifier, transformer,
             // ~35 µF).
             let (mut mean, mut s) = (self.i_avg, self.sag);

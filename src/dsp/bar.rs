@@ -36,6 +36,9 @@ impl Path {
     }
 
     pub fn pos(&self) -> f32 {
+        if self.t >= 1.0 && self.c[1] == 0.0 {
+            return self.c[0];
+        }
         let t = self.t;
         let c = &self.c;
         c[0] + t * (c[1] + t * (c[2] + t * (c[3] + t * (c[4] + t * c[5]))))

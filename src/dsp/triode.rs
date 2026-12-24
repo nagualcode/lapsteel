@@ -80,9 +80,9 @@ impl<const C: usize> Curve<C> {
         std::array::from_fn(|c| a[c] + t * (b[c] - a[c]))
     }
 
-    /// A whole tick of values, and the slope of the first of them.
+    /// A whole tick of values, and how fast they change there.
     #[inline(always)]
-    pub fn block(&self, x: &[f32; TICK]) -> ([[f32; TICK]; C], [f32; TICK]) {
+    pub fn block(&self, x: &[f32; TICK]) -> ([[f32; TICK]; C], [[f32; TICK]; C]) {
         let (mut i, mut t) = ([0i32; TICK], [0.0f32; TICK]);
         for n in 0..TICK {
             (i[n], t[n]) = self.place(x[n]);
@@ -95,13 +95,13 @@ impl<const C: usize> Curve<C> {
                 d[c][n] = q[c] - p[c];
             }
         }
-        let slope = d[0].map(|d| d * self.per_volt);
         for c in 0..C {
             for n in 0..TICK {
                 a[c][n] += t[n] * d[c][n];
+                d[c][n] *= self.per_volt;
             }
         }
-        (a, slope)
+        (a, d)
     }
 
     /// What the curves are worth at rest.

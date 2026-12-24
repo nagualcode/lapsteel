@@ -108,6 +108,24 @@ struct Pending {
     stroke: Stroke,
 }
 
+/// Share of the way covered in one tick, for each thing a hand follows.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Reflex {
+    dt: f32,
+    palm: f32,
+    lean: f32,
+    bend: f32,
+    press: f32,
+    wander: f32,
+}
+
+impl Reflex {
+    fn new(dt: f32) -> Self {
+        let k = |seconds: f32| (dt / seconds).min(1.0);
+        Self { dt, palm: k(0.004), lean: k(0.006), bend: k(0.007), press: k(0.03), wander: k(0.35) }
+    }
+}
+
 pub struct Player {
     fingers: [Finger; NS],
     pending: [Option<Pending>; NS],
@@ -141,6 +159,9 @@ pub struct Player {
     bend_s: Smooth,
     bend_v: f32,
     chan_s: [f32; 16],
+    /// How far a hand gets in one tick towards where it is wanted, by how
+    /// quick it is (see `Reflex`), and the tick they were worked out for.
+    reflex: Reflex,
     vib_ph: f32,
     wander: [f32; 2],
     wander_t: [f32; 2],
@@ -199,6 +220,7 @@ impl Player {
             bend_s: Smooth::new(0.0, 0.02),
             bend_v: 0.0,
             chan_s: [0.0; 16],
+            reflex: Reflex::default(),
             vib_ph: 0.0,
             wander: [0.0; 2],
             wander_t: [0.0; 2],
@@ -610,16 +632,22 @@ impl Player {
     pub fn tick(&mut self, dt: f32, k: &Hands, alive: &[bool; NS]) -> [Order; NS] {
         self.gesture_age += dt;
         self.bar_age += dt;
+        if self.reflex.dt != dt {
+            self.reflex = Reflex::new(dt);
+        }
+        let quick = self.reflex;
         // Pitch wheel: the whole bar leans.
         let before = self.bend_s.v;
-        self.bend_s.k = (dt / 0.007).min(1.0);
+        self.bend_s.k = quick.bend;
         self.bend_s.step(self.bend * k.bend_range);
         self.bend_v = (self.bend_s.v - before) / dt;
-        for c in 0..16 {
-            self.chan_s[c] += (self.chan_bend[c] - self.chan_s[c]) * (dt / 0.006).min(1.0);
-            self.press_s[c] += (self.chan_press[c] - self.press_s[c]) * (dt / 0.03).min(1.0);
+        if k.mpe {
+            for c in 0..16 {
+                self.chan_s[c] += (self.chan_bend[c] - self.chan_s[c]) * quick.lean;
+                self.press_s[c] += (self.chan_press[c] - self.press_s[c]) * quick.press;
+            }
         }
-        self.press_s[16] += (self.wheel + self.pressure - self.press_s[16]) * (dt / 0.03).min(1.0);
+        self.press_s[16] += (self.wheel + self.pressure - self.press_s[16]) * quick.press;
         // The hand is not a clock.
         self.wander_age += dt;
         if self.wander_age > 0.21 {
@@ -627,25 +655,32 @@ impl Player {
             self.wander_t = [self.rng.gauss().clamp(-2.0, 2.0), self.rng.gauss().clamp(-2.0, 2.0)];
         }
         for i in 0..2 {
-            self.wander[i] += (self.wander_t[i] - self.wander[i]) * (dt / 0.35).min(1.0);
+            self.wander[i] += (self.wander_t[i] - self.wander[i]) * quick.wander;
         }
         let rolling = self.fingers[..self.n].iter().any(|f| f.state == State::Ringing && f.since > k.vib_delay);
         let press = self.press_s[16] > 0.01 || k.mpe || self.fingers[..self.n].iter().any(|f| f.lean_s[1] > 0.01);
+        let mut lfo = 0.0;
         if rolling || press {
             let hz = k.vib_hz * (1.0 + 0.06 * k.loose.max(0.15) * self.wander[0]);
             self.vib_ph += hz * dt;
             if self.vib_ph >= 1.0 {
                 self.vib_ph -= 1.0;
             }
+            lfo = (std::f32::consts::TAU * self.vib_ph).sin();
         } else {
             self.vib_ph = 0.0;
         }
-        let lfo = (std::f32::consts::TAU * self.vib_ph).sin();
         let wide = 1.0 + 0.16 * k.loose.max(0.15) * self.wander[1];
         let mut out = [Order::default(); NS];
         self.roll = 0.0;
         for s in 0..self.n {
             let f = &mut self.fingers[s];
+            // Nobody is there: the next key starts from scratch.
+            if f.state == State::Idle {
+                f.mute = 0.0;
+                f.lean_s = [0.0; 2];
+                continue;
+            }
             f.path.step(dt);
             f.since += dt;
             if !f.path.moving() && f.since < 0.0 {
@@ -654,7 +689,7 @@ impl Player {
             let blocked = f.state == State::Blocked;
             // The palm comes down in a few milliseconds.
             let goal = if blocked { 1.0 } else { 0.0 };
-            f.mute += (goal - f.mute) * (dt / 0.004).min(1.0);
+            f.mute += (goal - f.mute) * quick.palm;
             if blocked && !alive[s] && self.pending[s].is_none() {
                 f.state = State::Idle;
                 f.mute = 0.0;
@@ -663,16 +698,16 @@ impl Player {
             // Vibrato: grows over a third of a second, rests while sliding.
             let env = ((f.since - k.vib_delay) / 0.32).clamp(0.0, 1.0);
             let env = env * env * (3.0 - 2.0 * env);
-            for i in 0..2 {
-                f.lean_s[i] += (f.lean[i] - f.lean_s[i]) * (dt / [0.006, 0.03][i]).min(1.0);
-            }
+            f.lean_s[0] += (f.lean[0] - f.lean_s[0]) * quick.lean;
+            f.lean_s[1] += (f.lean[1] - f.lean_s[1]) * quick.press;
             let extra = self.press_s[16] + f.lean_s[1] + if k.mpe { self.press_s[chan] } else { 0.0 };
             let width = (k.vib * env + 34.0 * extra.min(1.5)) * wide;
             let fret = f.path.pos() - self.open[s];
             let len = self.scale * 2f32.powf(-fret / 12.0);
             // The same roll of the bar bends a short string more; players
             // make up for some of it low on the neck.
-            let x = width * M_PER_CENT * (len / 0.2857).max(1.0).powf(0.35) * lfo;
+            let low = len / 0.2857;
+            let x = width * M_PER_CENT * if low > 1.0 { low.powf(0.35) } else { 1.0 } * lfo;
             if f.state == State::Ringing {
                 self.roll = x;
             }

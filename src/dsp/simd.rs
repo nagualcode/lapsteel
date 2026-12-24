@@ -54,6 +54,12 @@ impl F4 {
         Self(per_cpu!(x86: _mm_loadu_ps(v.as_ptr()), arm: vld1q_f32(v.as_ptr()), plain: v))
     }
 
+    /// The first four of a slice.
+    #[inline(always)]
+    pub fn of(v: &[f32]) -> Self {
+        Self::new([v[0], v[1], v[2], v[3]])
+    }
+
     #[inline(always)]
     pub fn array(self) -> [f32; 4] {
         let mut v = [0.0f32; 4];
@@ -73,6 +79,24 @@ impl F4 {
     pub fn into_pairs(self) -> [[f32; 2]; 2] {
         // SAFETY: four floats either way.
         unsafe { std::mem::transmute::<Raw, [[f32; 2]; 2]>(self.0) }
+    }
+
+    /// Add the four lanes of each of `v` to a sum of its own.
+    #[inline(always)]
+    pub fn add_up(v: &[Self], out: &mut [f32]) {
+        let (mut v, mut out) = (v.chunks_exact(4), out.chunks_exact_mut(4));
+        for (v, out) in (&mut v).zip(&mut out) {
+            // Four rows of four, turned on their side.
+            let (a, b) = (v[0].firsts(v[1]), v[2].firsts(v[3]));
+            let (c, d) = (v[0].seconds(v[1]), v[2].seconds(v[3]));
+            let sum = (a.firsts(b) + c.firsts(d)) + (a.seconds(b) + c.seconds(d));
+            let sum = sum + Self::of(out);
+            out.copy_from_slice(&sum.array());
+        }
+        for (v, out) in v.remainder().iter().zip(out.into_remainder()) {
+            let v = v.array();
+            *out += (v[0] + v[1]) + (v[2] + v[3]);
+        }
     }
 
     /// (a₀, a₂, b₀, b₂): the first of every pair.
@@ -95,14 +119,24 @@ impl F4 {
         ))
     }
 
-    /// (a₀, a₀, a₁, a₁) and (a₂, a₂, a₃, a₃).
+    /// (a₀, b₀, a₁, b₁) and (a₂, b₂, a₃, b₃).
     #[inline(always)]
-    pub fn doubled(self) -> (Self, Self) {
+    pub fn woven(self, b: Self) -> (Self, Self) {
         per_cpu!(
-            x86: (Self(_mm_unpacklo_ps(self.0, self.0)), Self(_mm_unpackhi_ps(self.0, self.0))),
-            arm: (Self(vzip1q_f32(self.0, self.0)), Self(vzip2q_f32(self.0, self.0))),
-            plain: (Self([self.0[0], self.0[0], self.0[1], self.0[1]]), Self([self.0[2], self.0[2], self.0[3], self.0[3]]))
+            x86: (Self(_mm_unpacklo_ps(self.0, b.0)), Self(_mm_unpackhi_ps(self.0, b.0))),
+            arm: (Self(vzip1q_f32(self.0, b.0)), Self(vzip2q_f32(self.0, b.0))),
+            plain: (Self([self.0[0], b.0[0], self.0[1], b.0[1]]), Self([self.0[2], b.0[2], self.0[3], b.0[3]]))
         )
+    }
+
+    /// (b₃, a₀, a₁, a₂): one place later, what fell off `b` coming in.
+    #[inline(always)]
+    pub fn after(self, b: Self) -> Self {
+        Self(per_cpu!(
+            x86: { let t = _mm_shuffle_ps::<0b00_00_11_11>(b.0, self.0); _mm_shuffle_ps::<0b10_01_10_00>(t, self.0) },
+            arm: vextq_f32::<3>(b.0, self.0),
+            plain: [b.0[3], self.0[0], self.0[1], self.0[2]]
+        ))
     }
 
     #[inline(always)]
@@ -184,10 +218,15 @@ mod tests {
         assert_eq!(x.abs().array(), a.map(f32::abs));
         assert_eq!(x.firsts(y).array(), [a[0], a[2], b[0], b[2]]);
         assert_eq!(x.seconds(y).array(), [a[1], a[3], b[1], b[3]]);
-        assert_eq!(x.doubled().0.array(), [a[0], a[0], a[1], a[1]]);
-        assert_eq!(x.doubled().1.array(), [a[2], a[2], a[3], a[3]]);
+        assert_eq!(x.woven(y).0.array(), [a[0], b[0], a[1], b[1]]);
+        assert_eq!(x.woven(y).1.array(), [a[2], b[2], a[3], b[3]]);
+        assert_eq!(x.after(y).array(), [b[3], a[0], a[1], a[2]]);
         assert_eq!(F4::pairs(&[1.0, 2.0], &[3.0, 4.0]).array(), [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(x.into_pairs(), [[a[0], a[1]], [a[2], a[3]]]);
+        let rows: Vec<F4> = (0..6).map(|i| F4::new([i as f32, 10.0, 100.0 * i as f32, 0.5])).collect();
+        let mut sum = [1.0f32; 6];
+        F4::add_up(&rows, &mut sum);
+        assert_eq!(sum, std::array::from_fn(|i| 1.0 + 101.0 * i as f32 + 10.5));
         assert!(F4::new([0.0, 0.5, 0.999, 0.1]).all_unit());
         for bad in [-1.0e-6, 1.0, 2.0, f32::NAN] {
             assert!(!F4::new([0.0, 0.5, bad, 0.1]).all_unit(), "{bad}");

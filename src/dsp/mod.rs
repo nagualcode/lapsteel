@@ -168,6 +168,7 @@ impl Smooth {
 /// wait for the arithmetic of the one before.
 #[derive(Clone, Copy)]
 pub struct Recur {
+    a: f32,
     /// What the last output and the first three inputs put into the next
     /// four outputs.
     c: [F4; 4],
@@ -176,18 +177,29 @@ pub struct Recur {
 impl Recur {
     pub fn new(a: f64) -> Self {
         let p = [1.0, a, a * a, a * a * a, a * a * a * a].map(|v| v as f32);
-        Self { c: [F4::new([p[1], p[2], p[3], p[4]]), F4::new([1.0, p[1], p[2], p[3]]), F4::new([0.0, 1.0, p[1], p[2]]), F4::new([0.0, 0.0, 1.0, p[1]])] }
+        Self { a: p[1], c: [F4::new([p[1], p[2], p[3], p[4]]), F4::new([1.0, p[1], p[2], p[3]]), F4::new([0.0, 1.0, p[1], p[2]]), F4::new([0.0, 0.0, 1.0, p[1]])] }
     }
-    /// `u` in, y out, in place; `y` is the last output. `N` is a multiple of
-    /// four.
+    /// Four inputs in, four outputs out.
+    #[inline(always)]
+    pub fn four(&self, y: &mut f32, u: F4) -> F4 {
+        // Only the last output has to wait for the four before.
+        let [u0, u1, u2, u3] = u.array();
+        let new = (self.c[1] * F4::splat(u0) + self.c[2] * F4::splat(u1)) + (self.c[3] * F4::splat(u2) + F4::new([0.0, 0.0, 0.0, u3]));
+        let out = new + self.c[0] * F4::splat(*y);
+        *y = out.array()[3];
+        out
+    }
+
+    /// `u` in, y out, in place; `y` is the last output.
     #[inline(always)]
     pub fn run<const N: usize>(&self, y: &mut f32, u: &mut [f32; N]) {
-        const { assert!(N % 4 == 0) };
-        for u in u.chunks_exact_mut(4) {
-            let new = self.c[1] * F4::splat(u[0]) + self.c[2] * F4::splat(u[1]) + (self.c[3] * F4::splat(u[2]) + F4::new([0.0, 0.0, 0.0, u[3]]));
-            let out = (new + self.c[0] * F4::splat(*y)).array();
-            u.copy_from_slice(&out);
-            *y = out[3];
+        let mut u = u.chunks_exact_mut(4);
+        for u in &mut u {
+            u.copy_from_slice(&self.four(y, F4::of(u)).array());
+        }
+        for u in u.into_remainder() {
+            *u += self.a * *y;
+            *y = *u;
         }
     }
 }

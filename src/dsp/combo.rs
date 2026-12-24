@@ -137,12 +137,15 @@ impl Output {
         let ([mut w], _) = self.curve.closed.block(&std::array::from_fn(|n| x[n] + off[n]));
         let mut out = [0.0f32; TICK];
         for last in [false, true] {
-            let ([v, _], slope) = self.curve.vi.block(&w);
+            // One step of Newton's, and the curve followed that far.
+            let ([mut v, mut i], [dv, di]) = self.curve.vi.block(&w);
             for n in 0..TICK {
                 let g = BETA * sag[n];
-                w[n] -= (w[n] - off[n] - x[n] - g * v[n]) / larger(1.0 - g * slope[n], 0.05);
+                let step = (off[n] + x[n] + g * v[n] - w[n]) / larger(1.0 - g * dv[n], 0.05);
+                w[n] += step;
+                v[n] += dv[n] * step;
+                i[n] += di[n] * step;
             }
-            let ([v, i], _) = self.curve.vi.block(&w);
             // More current than at rest: the cathode climbs (bias gets
             // colder) and the valve rectifier drops the supply.
             let cold = i.map(|i| (self.i0 - i) * RK as f32);

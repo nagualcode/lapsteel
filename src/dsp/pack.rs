@@ -8,16 +8,20 @@
 //! string sounds the same to the last bit whoever it shares one with (there
 //! is a test).
 //!
-//! What touches one string at a time (a pick, a palm, the bar) stays in
-//! `string.rs` and is called from here.
+//! Nothing that leaves the bridge is back within a tick, unless the string
+//! is very short. So the samples of a tick go through each step of the loop
+//! together (read, filter, write, listen) and the processor can work on
+//! several of them at once. A pick or a palm sits closer to the bridge than
+//! that: while something touches a string, its pack takes the samples one by
+//! one. What touches the strings is in `string.rs`, and called from here.
 
 use super::TICK;
+use super::pickup::Law;
 use super::simd::F4;
-use super::string::{AP, Outs, PAD, SteelString};
+use super::string::{AP, Outs, SteelString};
 
 /// Taps of the interpolator in the loop.
 const TAPS: usize = 6;
-const _: () = assert!(TAPS <= PAD);
 
 /// Weights of a sixth-order Lagrange interpolator for a delay `f` ∈ [0, 1)
 /// past its third tap, newest first.
@@ -25,18 +29,90 @@ const _: () = assert!(TAPS <= PAD);
 fn lagrange6(f: F4) -> [F4; TAPS] {
     let k = F4::splat;
     let (a, b, c, d, e, g) = (f + k(2.0), f + k(1.0), f, f - k(1.0), f - k(2.0), f - k(3.0));
-    let ab = a * b;
-    let cd = c * d;
-    let eg = e * g;
-    let abcd = ab * cd;
+    // Each weight is the product of the five factors that are not its own.
+    let (ab, cd, eg) = (a * b, c * d, e * g);
+    let (abcd, abeg, cdeg) = (ab * cd, ab * eg, cd * eg);
     [
-        b * cd * eg * k(-1.0 / 120.0),
-        a * cd * eg * k(1.0 / 24.0),
-        ab * d * eg * k(-1.0 / 12.0),
-        ab * c * eg * k(1.0 / 12.0),
-        abcd * g * k(-1.0 / 24.0),
-        abcd * e * k(1.0 / 120.0),
+        b * k(-1.0 / 120.0) * cdeg,
+        a * k(1.0 / 24.0) * cdeg,
+        d * k(-1.0 / 12.0) * abeg,
+        c * k(1.0 / 12.0) * abeg,
+        g * k(-1.0 / 24.0) * abcd,
+        e * k(1.0 / 120.0) * abcd,
     ]
+}
+
+/// One row for both polarisations of every string …
+#[inline(always)]
+fn row<const S: usize, const V: usize>(st: &[&mut SteelString; S], get: impl Fn(&SteelString, usize) -> f32) -> [F4; V] {
+    std::array::from_fn(|v| F4::new([get(st[2 * v], 0), get(st[2 * v], 1), get(st[2 * v + 1], 0), get(st[2 * v + 1], 1)]))
+}
+
+/// … or one lane for the string as a whole.
+#[inline(always)]
+fn lane<const S: usize>(st: &[&mut SteelString; S], get: impl Fn(&SteelString) -> f32) -> F4 {
+    F4::new(std::array::from_fn(|s| if s < S { get(st[s]) } else { 0.0 }))
+}
+
+/// The vertical, or the lateral, lane of every string.
+#[inline(always)]
+fn vertical<const V: usize>(r: &[F4; V]) -> F4 {
+    r[0].firsts(if V == 2 { r[1] } else { F4::splat(0.0) })
+}
+#[inline(always)]
+fn lateral<const V: usize>(r: &[F4; V]) -> F4 {
+    r[0].seconds(if V == 2 { r[1] } else { F4::splat(0.0) })
+}
+
+/// What does not change during a tick.
+struct Fixed<const S: usize, const V: usize> {
+    mask: usize,
+    fs: F4,
+    dt: F4,
+    leak: F4,
+    law: Law,
+    ap_a: [F4; V],
+    b0: [[F4; V]; 3],
+    b1: [[F4; V]; 3],
+    a1: [F4; 3],
+    dg: [F4; V],
+    /// The palm: how much of the top it takes, and whether there is one.
+    mute: [F4; V],
+    muted: bool,
+    tap: [[F4; V]; 4],
+    /// The oldest cell of those the pickup listens to, counted back.
+    near: [usize; S],
+    ap_c: [F4; V],
+    z: F4,
+    k_v2: F4,
+    /// The two polarisations are a hair apart in length, and beat.
+    detune: [F4; V],
+    /// Doppler gain of the moving end.
+    doppler: [F4; V],
+    dd: F4,
+    moving: bool,
+}
+
+/// What the strings remember, on loan for a tick.
+struct Moving<const S: usize, const V: usize> {
+    ap: [[F4; V]; AP],
+    sh: [[F4; V]; 3],
+    mz: [F4; V],
+    g: [F4; V],
+    u1: [F4; V],
+    u2: [F4; V],
+    disp: [F4; V],
+    /// Delay of the loop, its whole cells (also as floats), and the weights
+    /// for the rest.
+    d: F4,
+    whole: [usize; S],
+    floor: F4,
+    h: [[F4; TAPS]; V],
+    v2: F4,
+    flux: F4,
+    peak: F4,
+    emf: F4,
+    force: F4,
 }
 
 /// Run one tick of `S` strings, `V` = `S`/2 rows of lanes, and add what the
@@ -46,205 +122,231 @@ fn lagrange6(f: F4) -> [F4; TAPS] {
 #[inline(never)]
 pub fn run<const S: usize, const V: usize>(mut st: [&mut SteelString; S], o: &mut Outs) {
     const { assert!(S == 2 * V && V <= 2) };
-    // The same thing from each string: one row for both polarisations …
-    let row = |get: &dyn Fn(&SteelString, usize) -> f32| -> [F4; V] {
-        std::array::from_fn(|v| F4::new([get(st[2 * v], 0), get(st[2 * v], 1), get(st[2 * v + 1], 0), get(st[2 * v + 1], 1)]))
+    let zero = F4::splat(0.0);
+    let k = Fixed::<S, V> {
+        mask: st[0].mask,
+        fs: F4::splat(st[0].fs),
+        dt: F4::splat(1.0 / st[0].fs),
+        leak: F4::splat(st[0].leak),
+        law: st[0].sense.law(),
+        ap_a: row(&st, |s, _| s.ap_a),
+        b0: std::array::from_fn(|k| row(&st, |s, _| s.sh_b0[k])),
+        b1: std::array::from_fn(|k| row(&st, |s, _| s.sh_b1[k])),
+        a1: std::array::from_fn(|k| F4::splat(st[0].sh_a1[k])),
+        dg: row(&st, |s, p| s.dg[p]),
+        mute: row(&st, |s, _| s.mute_p),
+        muted: st.iter().any(|s| s.mute_p > 0.0),
+        tap: std::array::from_fn(|k| row(&st, |s, _| s.tap_h[k])),
+        near: std::array::from_fn(|s| st[s].tap_i + 2),
+        ap_c: row(&st, |s, _| s.ap_c),
+        z: lane(&st, |s| -(s.spec.z as f32)),
+        k_v2: lane(&st, |s| (1.2 / s.period).min(0.2)),
+        detune: row(&st, |s, p| if p == 0 { 0.0 } else { 0.9e-4 * s.period }),
+        doppler: row(&st, |s, _| 1.0 - s.dd),
+        dd: lane(&st, |s| s.dd),
+        moving: st.iter().any(|s| s.dd != 0.0),
     };
-    // … or one lane for the string as a whole.
-    let one = |get: &dyn Fn(&SteelString) -> f32| -> F4 { F4::new(std::array::from_fn(|s| if s < S { get(st[s]) } else { 0.0 })) };
-
-    let (mask, qmask) = (st[0].mask, st[0].queue.len() - 1);
-    let fs = F4::splat(st[0].fs);
-    let dt = F4::splat(1.0 / st[0].fs);
-    let leak = F4::splat(st[0].leak);
-    let law = st[0].sense.law();
-
-    // Constant during the tick.
-    let ap_a = row(&|s, _| s.ap_a);
-    let b0: [[F4; V]; 3] = std::array::from_fn(|k| row(&|s, _| s.sh_b0[k]));
-    let b1: [[F4; V]; 3] = std::array::from_fn(|k| row(&|s, _| s.sh_b1[k]));
-    let a1: [F4; 3] = std::array::from_fn(|k| F4::splat(st[0].sh_a1[k]));
-    let dg = row(&|s, p| s.dg[p]);
-    let mute = row(&|s, _| s.mute_p);
-    let tap: [[F4; V]; 4] = std::array::from_fn(|k| row(&|s, _| s.tap_h[k]));
-    let ap_c = row(&|s, _| s.ap_c);
-    let z = one(&|s| -(s.spec.z as f32));
-    let k_v2 = one(&|s| (1.2 / s.period).min(0.2));
-    // The two polarisations are a hair apart in length, and beat.
-    let detune = row(&|s, p| if p == 0 { 0.0 } else { 0.9e-4 * s.period });
-    // Doppler gain of the moving end.
-    let doppler = row(&|s, _| 1.0 - s.dd);
-    let dd = one(&|s| s.dd);
-    let moving = st.iter().any(|s| s.dd != 0.0);
-
-    // State, on loan from the strings.
-    let mut ap: [[F4; V]; AP] = std::array::from_fn(|k| row(&|s, p| s.ap[k][p]));
-    let mut sh: [[F4; V]; 3] = std::array::from_fn(|k| row(&|s, p| s.sh[k][p]));
-    let mut mz = row(&|s, p| s.mute_z[p]);
-    let mut g = row(&|s, p| s.g[p]);
-    let mut u1 = row(&|s, p| s.ap_z[0][p]);
-    let mut u2 = row(&|s, p| s.ap_z[1][p]);
-    let mut disp = row(&|s, p| s.disp[p]);
-    let mut d = one(&|s| s.d);
-    let mut v2 = one(&|s| s.v2);
-    let mut flux0 = one(&|s| s.flux0);
-    let mut peak = F4::splat(0.0);
-    let mut emf = F4::splat(0.0);
-    let mut force = F4::splat(0.0);
-
-    // The delay of each string, in whole cells and what is left over.
-    let split = |d: F4| -> ([usize; S], F4) {
-        let d = d.array();
-        let whole: [usize; S] = std::array::from_fn(|s| d[s] as usize);
-        (whole, F4::new(std::array::from_fn(|s| if s < S { whole[s] as f32 } else { 0.0 })))
+    let mut m = Moving::<S, V> {
+        ap: std::array::from_fn(|k| row(&st, |s, p| s.ap[k][p])),
+        sh: std::array::from_fn(|k| row(&st, |s, p| s.sh[k][p])),
+        mz: row(&st, |s, p| s.mute_z[p]),
+        g: row(&st, |s, p| s.g[p]),
+        u1: row(&st, |s, p| s.ap_z[0][p]),
+        u2: row(&st, |s, p| s.ap_z[1][p]),
+        disp: row(&st, |s, p| s.disp[p]),
+        d: lane(&st, |s| s.d),
+        whole: [0; S],
+        floor: zero,
+        h: [[zero; TAPS]; V],
+        v2: lane(&st, |s| s.v2),
+        flux: lane(&st, |s| s.flux0),
+        peak: zero,
+        emf: zero,
+        force: zero,
     };
-    let weights = |part: F4| -> [[F4; TAPS]; V] {
-        let (lo, hi) = part.doubled();
-        std::array::from_fn(|v| lagrange6([lo, hi][v] + detune[v]))
-    };
-    let (mut whole, mut floor) = split(d);
-    let mut h = weights(d - floor);
-    let near: [usize; S] = std::array::from_fn(|s| st[s].tap_i + 2);
+    m.split();
+    m.weigh(m.d - m.floor, &k);
 
-    // Nothing that leaves the bridge is back within a stride, so its samples
-    // go through each step together: the processor can then work on several
-    // of them at once. A pick or a palm sits closer to the bridge than that,
-    // and takes the samples one by one.
-    let touched = st.iter().any(|s| s.touched());
-    let stride = if touched { 1 } else { st.iter().filter(|s| s.active).map(|s| s.stride()).min().unwrap_or(TICK) };
-    for from in (0..TICK).step_by(stride) {
-        for s in st.iter_mut().filter(|s| s.active) {
-            s.bar_end(&mut o.air[from..from + stride]);
-        }
-        let w0: [usize; S] = std::array::from_fn(|s| st[s].w);
-        let q0: [usize; S] = std::array::from_fn(|s| st[s].qi & qmask);
-        let mut x = [[F4::splat(0.0); V]; TICK];
-        // Out to the bar and back.
-        for (i, x) in x[..stride].iter_mut().enumerate() {
-            if moving {
-                d = d + dd;
-                let mut part = d - floor;
-                if !part.all_unit() {
-                    (whole, floor) = split(d);
-                    part = d - floor;
-                }
-                h = weights(part);
-            }
-            for v in 0..V {
-                let [a, b] = [2 * v, 2 * v + 1].map(|s| {
-                    let at = (w0[s] + i).wrapping_sub(whole[s] + 3) & mask;
-                    let run: &[[f32; 2]; TAPS] = st[s].buf[at..at + TAPS].try_into().expect("run");
-                    run
-                });
-                let mut y = h[v][0] * F4::pairs(&a[5], &b[5]);
-                for k in 1..TAPS {
-                    y = y + h[v][k] * F4::pairs(&a[5 - k], &b[5 - k]);
-                }
-                x[v] = y * doppler[v];
+    let alone = st.iter().any(|s| s.active && (s.touched() || s.is_short()));
+    if alone {
+        for n in 0..TICK {
+            stretch::<S, V, 1>(&mut st, &k, &mut m, n, o);
+            for s in &mut st {
+                s.touch();
             }
         }
-        let mut arr = [[F4::splat(0.0); V]; TICK];
-        for (i, (x, arr)) in x[..stride].iter_mut().zip(&mut arr).enumerate() {
-            // Stiffness.
-            for z in &mut ap {
-                for v in 0..V {
-                    let y = ap_a[v] * x[v] + z[v];
-                    z[v] = x[v] - ap_a[v] * y;
-                    x[v] = y;
-                }
-            }
-            // Waves sent to the bridge by the pick, the palm and the bar.
-            for v in 0..V {
-                x[v] = x[v] + F4::pairs(&st[2 * v].queue[q0[2 * v] + i], &st[2 * v + 1].queue[q0[2 * v + 1] + i]);
-            }
-            *arr = *x;
-            // Losses.
-            for k in 0..3 {
-                for v in 0..V {
-                    let y = b0[k][v] * x[v] + sh[k][v];
-                    sh[k][v] = b1[k][v] * x[v] - a1[k] * y;
-                    x[v] = y;
-                }
-            }
-            for v in 0..V {
-                mz[v] = x[v] + mute[v] * (mz[v] - x[v]);
-                g[v] = g[v] + dg[v];
-                x[v] = mz[v] * g[v];
-            }
-        }
-        for (i, (x, arr)) in x[..stride].iter().zip(&arr).enumerate() {
-            for v in 0..V {
-                let [a, b] = x[v].into_pairs();
-                st[2 * v].put(w0[2 * v] + i, a);
-                st[2 * v + 1].put(w0[2 * v + 1] + i, b);
-            }
-            // Mean square of the wave, for the tension; force on the bridge,
-            // −Z (leaving + arriving), vertical.
-            let sq: [F4; V] = std::array::from_fn(|v| x[v] * x[v]);
-            v2 = v2 + k_v2 * (sq[0].firsts(sq[V - 1]) + sq[0].seconds(sq[V - 1]) - v2);
-            let sum: [F4; V] = std::array::from_fn(|v| x[v] + arr[v]);
-            force = z * sum[0].firsts(sum[V - 1]);
-            // Velocity over the pickup, smoothed by its aperture, then the
-            // displacement the flux depends on.
-            for v in 0..V {
-                let [a, b] = [2 * v, 2 * v + 1].map(|s| {
-                    let at = (w0[s] + i).wrapping_sub(near[s]) & mask;
-                    let run: &[[f32; 2]; 4] = st[s].buf[at..at + 4].try_into().expect("run");
-                    run
-                });
-                let mut y = tap[0][v] * F4::pairs(&a[3], &b[3]);
-                for k in 1..4 {
-                    y = y + tap[k][v] * F4::pairs(&a[3 - k], &b[3 - k]);
-                }
-                let u = y - arr[v];
-                u1[v] = u + ap_c[v] * (u1[v] - u);
-                u2[v] = u1[v] + ap_c[v] * (u2[v] - u1[v]);
-                disp[v] = leak * disp[v] + dt * u2[v];
-            }
-            let up = disp[0].firsts(disp[V - 1]);
-            let across = disp[0].seconds(disp[V - 1]);
-            peak = peak.max(up.abs());
-            let flux = law.flux(up, across);
-            emf = (flux - flux0) * fs;
-            flux0 = flux;
-            let (e, f) = (emf.array(), force.array());
-            for s in 0..S {
-                o.emf[from + i] += e[s];
-                o.force[from + i] += f[s];
-            }
-        }
-        for s in 0..S {
-            // Fingers and picks (one sample at a time).
-            if touched {
-                st[s].touch(w0[s], q0[s] + 1);
-            }
-            // Delivered.
-            st[s].queue[q0[s]..q0[s] + stride].fill([0.0; 2]);
-            st[s].w = w0[s].wrapping_add(stride);
-            st[s].qi = q0[s] + stride;
+    } else {
+        stretch::<S, V, TICK>(&mut st, &k, &mut m, 0, o);
+    }
+
+    let (d, v2, flux, peak, emf, force) = (m.d.array(), m.v2.array(), m.flux.array(), m.peak.array(), m.emf.array(), m.force.array());
+    for (s, q) in st.iter_mut().enumerate().filter(|(_, q)| q.active) {
+        let get = |r: &[F4; V]| r[s / 2].into_pairs()[s % 2];
+        q.ap = m.ap.map(|r| get(&r));
+        q.sh = m.sh.map(|r| get(&r));
+        q.mute_z = get(&m.mz);
+        q.g = get(&m.g);
+        q.ap_z = [get(&m.u1), get(&m.u2)];
+        q.disp = get(&m.disp);
+        q.d = d[s];
+        q.v2 = v2[s];
+        q.flux0 = flux[s];
+        q.last = [emf[s], force[s]];
+        q.settle(peak[s], o.emf, o.force);
+    }
+}
+
+impl<const S: usize, const V: usize> Moving<S, V> {
+    /// The delay in whole cells.
+    #[inline(always)]
+    fn split(&mut self) {
+        let d = self.d.array();
+        self.whole = std::array::from_fn(|s| d[s] as usize);
+        self.floor = F4::new(std::array::from_fn(|s| if s < S { self.whole[s] as f32 } else { 0.0 }));
+    }
+
+    #[inline(always)]
+    fn weigh(&mut self, part: F4, k: &Fixed<S, V>) {
+        let (lo, hi) = part.woven(part);
+        self.h = std::array::from_fn(|v| lagrange6([lo, hi][v] + k.detune[v]));
+    }
+}
+
+/// `N` samples, a whole tick or a single one, starting `from` samples into
+/// the tick.
+#[inline(always)]
+fn stretch<const S: usize, const V: usize, const N: usize>(st: &mut [&mut SteelString; S], k: &Fixed<S, V>, m: &mut Moving<S, V>, from: usize, o: &mut Outs) {
+    let zero = F4::splat(0.0);
+    for s in st.iter_mut().filter(|s| s.active) {
+        if N == TICK {
+            s.bar_end(o.air);
+        } else {
+            s.bar_end_one(&mut o.air[from]);
         }
     }
 
-    let (d, v2, flux0, peak, emf, force) = (d.array(), v2.array(), flux0.array(), peak.array(), emf.array(), force.array());
-    for (s, q) in st.iter_mut().enumerate().filter(|(_, q)| q.active) {
-        let get = |r: &[F4; V]| -> [f32; 2] {
-            let r = r[s / 2].array();
-            [r[2 * (s % 2)], r[2 * (s % 2) + 1]]
+    // Out to the bar and back.
+    let mut x = [[zero; V]; N];
+    let first = |m: &Moving<S, V>| -> [usize; S] { std::array::from_fn(|s| st[s].w.wrapping_sub(m.whole[s] + 3) & k.mask) };
+    let mut at = first(m);
+    for (i, x) in x.iter_mut().enumerate() {
+        if k.moving {
+            m.d = m.d + k.dd;
+            let mut part = m.d - m.floor;
+            if !part.all_unit() {
+                m.split();
+                at = first(m);
+                part = m.d - m.floor;
+            }
+            m.weigh(part, k);
+        }
+        for v in 0..V {
+            let run = |s: usize| -> &[[f32; 2]; TAPS] { st[s].buf[at[s] + i..][..TAPS].try_into().expect("run") };
+            let (a, b) = (run(2 * v), run(2 * v + 1));
+            let h = &m.h[v];
+            // In pairs, so that no sum has to wait for all the others.
+            let y = |j: usize| h[j] * F4::pairs(&a[TAPS - 1 - j], &b[TAPS - 1 - j]);
+            x[v] = ((y(0) + y(1)) + (y(2) + y(3)) + (y(4) + y(5))) * k.doppler[v];
+        }
+    }
+
+    // What the pick, the palm and the bar have sent to the bridge.
+    let mut sent = [[zero; V]; N];
+    for v in 0..V {
+        let queue = |s: usize| -> &[[f32; 2]; N] { st[s].queue[st[s].qi..][..N].try_into().expect("stretch") };
+        let (a, b) = (queue(2 * v), queue(2 * v + 1));
+        for i in 0..N {
+            sent[i][v] = F4::pairs(&a[i], &b[i]);
+        }
+    }
+    let mut arr = [[zero; V]; N];
+    {
+        let (mut ap, mut sh, mut mz, mut g) = (m.ap, m.sh, m.mz, m.g);
+        for i in 0..N {
+            for v in 0..V {
+                let mut y = x[i][v];
+                // Stiffness.
+                for z in &mut ap {
+                    let u = y;
+                    y = k.ap_a[v] * u + z[v];
+                    z[v] = u - k.ap_a[v] * y;
+                }
+                y = y + sent[i][v];
+                arr[i][v] = y;
+                // Losses.
+                for j in 0..3 {
+                    let u = y;
+                    y = k.b0[j][v] * u + sh[j][v];
+                    sh[j][v] = k.b1[j][v] * u - k.a1[j] * y;
+                }
+                if k.muted {
+                    y = y + k.mute[v] * (mz[v] - y);
+                }
+                mz[v] = y;
+                g[v] = g[v] + k.dg[v];
+                x[i][v] = y * g[v];
+            }
+        }
+        (m.ap, m.sh, m.mz, m.g) = (ap, sh, mz, g);
+    }
+
+    // Off again, from the bridge.
+    for v in 0..V {
+        let mut out = [[[0.0f32; 2]; N]; 2];
+        for i in 0..N {
+            [out[0][i], out[1][i]] = x[i][v].into_pairs();
+        }
+        st[2 * v].leave(&out[0]);
+        st[2 * v + 1].leave(&out[1]);
+    }
+
+    // Velocity over the pickup, smoothed by its aperture, then the
+    // displacement the flux depends on.
+    let mut u = [[zero; V]; N];
+    for v in 0..V {
+        let run = |s: usize| {
+            let at = st[s].w.wrapping_sub(k.near[s]) & k.mask;
+            &st[s].buf[at..at + N + 3]
         };
-        for k in 0..AP {
-            q.ap[k] = get(&ap[k]);
+        let (a, b) = (run(2 * v), run(2 * v + 1));
+        for (i, (a, b)) in a.windows(4).zip(b.windows(4)).enumerate().take(N) {
+            let y = |j: usize| k.tap[j][v] * F4::pairs(&a[3 - j], &b[3 - j]);
+            u[i][v] = (y(0) + y(1)) + (y(2) + y(3)) - arr[i][v];
         }
-        for k in 0..3 {
-            q.sh[k] = get(&sh[k]);
+    }
+    let one = F4::splat(1.0);
+    let c1: [F4; V] = std::array::from_fn(|v| one - k.ap_c[v]);
+    let mut emf = [zero; N];
+    {
+        let (mut u1, mut u2, mut disp, mut last, mut peak) = (m.u1, m.u2, m.disp, m.flux, m.peak);
+        for i in 0..N {
+            for v in 0..V {
+                u1[v] = c1[v] * u[i][v] + k.ap_c[v] * u1[v];
+                u2[v] = c1[v] * u1[v] + k.ap_c[v] * u2[v];
+                disp[v] = k.leak * disp[v] + k.dt * u2[v];
+            }
+            let up = vertical(&disp);
+            peak = peak.max(up.abs());
+            let flux = k.law.flux(up, lateral(&disp));
+            emf[i] = (flux - last) * k.fs;
+            last = flux;
         }
-        q.mute_z = get(&mz);
-        q.g = get(&g);
-        q.ap_z = [get(&u1), get(&u2)];
-        q.disp = get(&disp);
-        q.d = d[s];
-        q.v2 = v2[s];
-        q.flux0 = flux0[s];
-        q.last = [emf[s], force[s]];
-        q.settle(peak[s], o.emf, o.force);
+        (m.u1, m.u2, m.disp, m.flux, m.peak) = (u1, u2, disp, last, peak);
+    }
+    // Mean square of the wave, for the tension; force on the bridge,
+    // −Z (leaving + arriving), vertical.
+    let mut force = [zero; N];
+    let (fast, slow) = (k.k_v2, one - k.k_v2);
+    for i in 0..N {
+        let sq: [F4; V] = std::array::from_fn(|v| x[i][v] * x[i][v]);
+        m.v2 = slow * m.v2 + fast * (vertical(&sq) + lateral(&sq));
+        let sum: [F4; V] = std::array::from_fn(|v| x[i][v] + arr[i][v]);
+        force[i] = k.z * vertical(&sum);
+    }
+    (m.emf, m.force) = (emf[N - 1], force[N - 1]);
+    F4::add_up(&emf, &mut o.emf[from..from + N]);
+    F4::add_up(&force, &mut o.force[from..from + N]);
+    for s in st.iter_mut() {
+        s.advance::<N>();
     }
 }
