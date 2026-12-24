@@ -64,7 +64,7 @@ Drag a knob up or down, hold Shift for small print, double-click for the default
 
 | Control | What it does |
 |---|---|
-| Overlap | **Slide**: a key pressed over a held one takes the nearest ringing string along. **Pick**: every key gets a string and a pick of its own. |
+| Overlap | **Slide**: a key pressed over a held one takes the nearest ringing string along, up to an octave; further than that it is picked on a string of its own, so a bass note held under a melody stays where it is. **Pick**: every key gets a string and a pick of its own. |
 | Glide | Time for an octave. Shorter slides take less, by the law we measured, not in proportion. |
 | Vibrato, Rate, Delay | Width in cents either side at the twelfth fret, speed, and how long the hand waits. The bar's travel is what is constant, so the same hand sounds wider up the neck. |
 | Scoop | How far from the note a picked note starts. Out of silence it comes from below. |

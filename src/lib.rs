@@ -30,14 +30,16 @@ pub struct LapsteelState {
     left: Vec<f32>,
     right: Vec<f32>,
     last_epoch: u32,
-    /// The volume pedal as last sent over MIDI (CC 11, CC 2).
-    expression: f32,
+    /// The volume pedal as last sent over MIDI (CC 11, CC 2). Some hosts
+    /// open with every controller at zero: a pedal that has never said
+    /// anything else is a pedal nobody has touched.
+    expression: Option<f32>,
     tail: u32,
 }
 
 impl Default for LapsteelState {
     fn default() -> Self {
-        Self { engine: None, left: vec![0.0; MAX_CHUNK], right: vec![0.0; MAX_CHUNK], last_epoch: 0, expression: 1.0, tail: 0 }
+        Self { engine: None, left: vec![0.0; MAX_CHUNK], right: vec![0.0; MAX_CHUNK], last_epoch: 0, expression: None, tail: 0 }
     }
 }
 
@@ -85,14 +87,14 @@ impl Lapsteel {
         let player = &mut state.engine.as_mut().expect("engine").player;
         match cc {
             1 => player.set_wheel(v),
-            2 | 11 => state.expression = v,
+            2 | 11 if v > 0.0 || state.expression.is_some() => state.expression = Some(v),
             64 => player.pedal(v >= 0.5),
             67 => player.set_chime_pedal(v >= 0.5),
             74 => player.set_slide(channel, v),
             120 => return true,
             121 => {
                 player.reset_controllers();
-                state.expression = 1.0;
+                state.expression = None;
             }
             123 => player.all_off(),
             _ => {}
@@ -142,7 +144,7 @@ impl PluginLogic for Lapsteel {
         } else if let Some(e) = state.engine.as_mut() {
             e.panic();
         }
-        state.expression = 1.0;
+        state.expression = None;
         state.last_epoch = params.ui.preset_epoch.load(Ordering::Relaxed);
         state.tail = (config.sample_rate * 6.0) as u32;
     }
@@ -164,7 +166,7 @@ impl PluginLogic for Lapsteel {
         Self::check_preset(state, params);
         let mut c = params.controls();
         let pedal = c.pedal;
-        c.pedal = pedal * state.expression;
+        c.pedal = pedal * state.expression.unwrap_or(1.0);
         let n_out = buffer.num_output_channels();
         let mut ev = 0;
         let mut done = 0;
@@ -196,7 +198,7 @@ impl PluginLogic for Lapsteel {
                 if Self::handle_event(state, &c, &e.body) {
                     state.engine.as_mut().expect("engine").panic();
                 }
-                c.pedal = pedal * state.expression;
+                c.pedal = pedal * state.expression.unwrap_or(1.0);
                 ev += 1;
             }
             let next = events.get(ev).map_or(n, |e| (e.sample_offset as usize).min(n));

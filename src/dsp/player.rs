@@ -20,6 +20,9 @@ const CHORD_HELD_S: f32 = 0.030;
 /// approached from below.
 const PHRASE_S: f32 = 2.5;
 const KEYS_PER_STRING: usize = 6;
+/// Nobody slides further than an octave: a key beyond that is another
+/// string's business (a melody over a held bass note).
+const REACH: f32 = 12.5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Overlap {
@@ -378,6 +381,7 @@ impl Player {
             return false;
         }
         held[..m].sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let was = (self.riders, self.n_riders);
         let mut i = self.n_riders;
         while i > 0 && self.riders[i - 1].0 > key {
             self.riders[i] = self.riders[i - 1];
@@ -395,9 +399,14 @@ impl Player {
                 let (at, s) = held[j];
                 let to = f32::from(self.riders[r].0);
                 let nut = to - if self.fingers[s].chime { 12.0 } else { 0.0 } < self.open[s] - 0.01;
-                let here = best[r][j] + (to - at).abs() + if nut { 24.0 } else { 0.0 };
+                let far = (to - at).abs();
+                let here = best[r][j] + far + if nut { 24.0 } else { 0.0 } + if far > REACH { 1000.0 } else { 0.0 };
                 best[r + 1][j + 1] = here.min(if j > r { best[r + 1][j] } else { f32::MAX });
             }
+        }
+        if best[n][m] >= 1000.0 {
+            (self.riders, self.n_riders) = was;
+            return false;
         }
         let mut of = [None; NS];
         let mut j = m;
@@ -806,6 +815,27 @@ mod tests {
                 assert!((o[*s].pitch - f32::from(low[i] + up)).abs() < 1e-3);
             }
         }
+    }
+
+    /// A melody far above a held bass note is played on another string, and
+    /// slides there; the bass stays.
+    #[test]
+    fn a_held_bass_note_is_left_alone() {
+        let k = hands();
+        let mut p = player();
+        p.note_on(45, 0.7, 0, &k);
+        run(&mut p, &k, 0.3);
+        let bass = p.string_of(45);
+        p.note_on(64, 0.7, 0, &k);
+        assert_eq!(run(&mut p, &k, 0.2).1, 1, "the melody is picked");
+        let mel = p.string_of(64);
+        p.note_on(67, 0.7, 0, &k);
+        assert_eq!(run(&mut p, &k, 0.4).1, 0, "and then slides");
+        assert_eq!((p.string_of(45), p.string_of(67)), (bass, mel));
+        // An octave is still a slide.
+        p.note_on(79, 0.7, 0, &k);
+        assert_eq!(run(&mut p, &k, 0.4).1, 0);
+        assert_eq!(p.string_of(79), mel);
     }
 
     /// A chord out of silence may be rolled by up to 60 ms; a quick run over

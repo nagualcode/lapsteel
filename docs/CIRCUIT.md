@@ -119,7 +119,7 @@ All of this is [DESIGN], on the evidence of §4.
 
 - A key out of silence picks the string whose fret is nearest to where the bar already is, and the bar slides the last bit into the note.
 - Keys within 60 ms of the first are a chord. Over a string already held, the window is 30 ms, because there it may be a quick run.
-- A key over held ones slides a string. The keys of one gesture are matched to the held strings again as each arrives: no crossings, least total travel. The first milliseconds of a minimum-jerk slide are too slow for the change of mind to be heard.
+- A key over held ones slides a string. The keys of one gesture are matched to the held strings again as each arrives: no crossings, least total travel, nothing further than an octave (a key beyond that is picked on another string). The first milliseconds of a minimum-jerk slide are too slow for the change of mind to be heard.
 - Releasing the last key of a string drops the palm on it; releasing the newer of two slides back.
 - A string needed elsewhere is stopped when the bar lifts, with a 1.2 ms fade, and then picked.
 
@@ -156,7 +156,7 @@ All of this is [DESIGN], on the evidence of §4.
 
 | | |
 |---|---|
-| Unit and plug-in tests | 49, with the allocation checker on (and a test that it can fail) |
+| Unit and plug-in tests | 50, with the allocation checker on (and a test that it can fail) |
 | `pluginval` 1.0.3, strictness 10, Linux | pass (VST3) |
 | `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
 | VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |

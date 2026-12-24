@@ -5,7 +5,9 @@
 //! Scripts: n64 (one key, held), d64 (the key at five velocities), s60-67
 //! (one key, slide to another), octave (the recorded gesture: an A6 chord
 //! picked near the nut and slid up an octave), aloha (a melody in legato),
-//! chords, chimes, scale, low, idle.
+//! chords, chimes, phrase, scale, low, idle; or @file, a list of events:
+//!   <seconds> <key> <duration> <velocity 0..1>
+//!   <seconds> wheel|bend|sustain|chime <value>
 //! LAPSTEEL_PROBE=1 prints levels every 100 ms.
 
 use lapsteel::dsp::engine::Engine;
@@ -18,6 +20,33 @@ enum E {
     Pedal(bool),
     Wheel(f32),
     Bend(f32),
+    Chime(bool),
+}
+
+/// Events written down in a file (see the top of this one).
+fn read_events(path: &str) -> Vec<(f64, E)> {
+    let mut e = Vec::new();
+    for line in std::fs::read_to_string(path).expect("event file").lines() {
+        let w: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
+        if w.len() < 3 {
+            continue;
+        }
+        let num = |i: usize| w[i].parse::<f64>().unwrap_or_else(|_| panic!("number expected: {line}"));
+        let t = num(0);
+        match w[1] {
+            "wheel" => e.push((t, E::Wheel(num(2) as f32))),
+            "bend" => e.push((t, E::Bend(num(2) as f32))),
+            "sustain" => e.push((t, E::Pedal(num(2) >= 0.5))),
+            "chime" => e.push((t, E::Chime(num(2) >= 0.5))),
+            _ => {
+                let key = num(1) as u8;
+                e.push((t, E::On(key, num(3) as f32)));
+                e.push((t + num(2), E::Off(key)));
+            }
+        }
+    }
+    e.sort_by(|a, b| a.0.total_cmp(&b.0));
+    e
 }
 
 fn script(name: &str, secs: f64) -> Vec<(f64, E)> {
@@ -170,7 +199,7 @@ fn main() {
         }
         assert!(set_named(&mut c, k, v.parse().expect("number")), "unknown control {k}");
     }
-    let ev = script(&name, secs);
+    let ev = name.strip_prefix('@').map_or_else(|| script(&name, secs), read_events);
     let probe = std::env::var("LAPSTEEL_PROBE").is_ok();
     let mut e = Engine::new(fs, lapsteel::SERIAL);
     if let Some(b) = bar {
@@ -189,6 +218,7 @@ fn main() {
                 E::Pedal(p) => e.player.pedal(p),
                 E::Wheel(w) => e.player.set_wheel(w),
                 E::Bend(b) => e.player.set_bend(0, b, false),
+                E::Chime(on) => e.player.set_chime_pedal(on),
             }
             k += 1;
         }

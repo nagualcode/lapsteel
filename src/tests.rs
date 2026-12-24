@@ -267,7 +267,7 @@ fn wheel_bends_and_pedals_do_their_jobs() {
 /// shakes the bar.
 #[test]
 fn controllers_reach_the_guitar() {
-    let run = |pedal: f64| {
+    let run = |pedal: &'static [f32]| {
         let r = driver!(Plugin)
             .sample_rate(48_000.0)
             .channels(2)
@@ -277,15 +277,21 @@ fn controllers_reach_the_guitar() {
                 s.set_param(P::Amp, 2.0);
                 s.set_param(P::Room, 0.0);
                 s.set_param(P::Reverb, 0.0);
-                s.cc(11, pedal as f32);
+                for v in pedal {
+                    s.cc(11, *v);
+                }
                 s.note_on(64, 0.8);
             })
             .run();
         assertions::assert_no_nans(&r);
         db(rms(&r.output[0][12_000..40_000]))
     };
-    let (open, half) = (run(1.0), run(0.5));
+    let (open, half) = (run(&[1.0]), run(&[0.5]));
     assert!((open - half - 12.0).abs() < 1.5, "pedal half way: {:.1} dB", half - open);
+    // Hosts that begin by sending zeros do not mute the guitar; a player
+    // who closes the pedal does.
+    assert!((run(&[0.0]) - open).abs() < 0.5);
+    assert!(run(&[1.0, 0.0]) < open - 40.0);
 }
 
 #[test]
