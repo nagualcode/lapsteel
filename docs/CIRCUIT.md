@@ -112,7 +112,7 @@ One guitar, one microphone, one position. No part of the recording is in the plu
 - **Stage** [SCH]: a clean high-power amplifier shared with a sibling instrument: passive tone stack, spring reverb, optical tremolo, push-pull output.
 - **Ceiling** [DESIGN]: nothing leaves above −1 dBFS; the level is turned down, the wave is not squared off.
 - **Loudspeakers, springs, echo, room** [DESIGN], from published curves of the kind, not of a unit.
-- **Default balance** [MEASURED against]: long-term spectra of eleven steel recordings; spectral centroid of the default 850–950 Hz, theirs 750–1100 (median 940).
+- **Default balance** [MEASURED against]: on the recorded gesture (an A6 chord slid an octave) the default, small amplifier included, lies within 3 dB of the recording in each two-thirds-octave band from 400 Hz to 4 kHz; spectral centroid 786 Hz against 815. Eleven steel recordings run from 750 to 1620 Hz (median 940); the default does 780 on a melody and 1070 on chords.
 
 ## 9. The player
 

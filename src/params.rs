@@ -88,7 +88,7 @@ pub struct LapsteelParams {
     #[param(name = "Pick Position", short_name = "Place", group = "Picks", range = "linear(20, 280)", default = 115.0, format = "fmt_mm")]
     pub pick_at: FloatParam,
     /// What touches the string: flesh, nail, plastic, steel.
-    #[param(name = "Pick", group = "Picks", range = "linear(0, 1)", default = 0.68, format = "fmt_pick")]
+    #[param(name = "Pick", group = "Picks", range = "linear(0, 1)", default = 0.74, format = "fmt_pick")]
     pub hard: FloatParam,
     #[param(name = "Touch", group = "Picks", range = "linear(0, 1)", default = 0.5, unit = "%")]
     pub touch: FloatParam,
@@ -132,11 +132,11 @@ pub struct LapsteelParams {
     pub amp: EnumParam<AmpP>,
     #[param(name = "Volume", group = "Amp", range = "linear(0, 1)", default = 0.4, format = "fmt_dial")]
     pub volume: FloatParam,
-    #[param(name = "Treble", group = "Amp", range = "linear(0, 1)", default = 0.6, format = "fmt_dial")]
+    #[param(name = "Treble", group = "Amp", range = "linear(0, 1)", default = 0.75, format = "fmt_dial")]
     pub treble: FloatParam,
     #[param(name = "Middle", group = "Amp", range = "linear(0, 1)", default = 0.45, format = "fmt_dial")]
     pub middle: FloatParam,
-    #[param(name = "Bass", group = "Amp", range = "linear(0, 1)", default = 0.5, format = "fmt_dial")]
+    #[param(name = "Bass", group = "Amp", range = "linear(0, 1)", default = 0.42, format = "fmt_dial")]
     pub bass: FloatParam,
     #[param(name = "Bright", group = "Amp", default = 0)]
     pub bright: BoolParam,
@@ -147,7 +147,7 @@ pub struct LapsteelParams {
     #[param(name = "Tremolo Speed", short_name = "Speed", group = "Amp", range = "linear(0, 1)", default = 0.4, format = "fmt_dial")]
     pub speed: FloatParam,
     /// Microphone from the dust cap (bright) to the cone edge (dark).
-    #[param(name = "Mic", group = "Amp", range = "linear(0, 1)", default = 0.2, format = "fmt_mic")]
+    #[param(name = "Mic", group = "Amp", range = "linear(0, 1)", default = 0.1, format = "fmt_mic")]
     pub mic: FloatParam,
     #[param(name = "Echo", group = "Amp", range = "linear(0, 1)", default = 0.0, unit = "%")]
     pub echo: FloatParam,
