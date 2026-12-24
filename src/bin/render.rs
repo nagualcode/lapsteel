@@ -82,31 +82,27 @@ fn script(name: &str, secs: f64) -> Vec<(f64, E)> {
                 note(0.1 + k as f64 * secs / 6.5, secs / 6.5 * 0.9, *n, 0.75);
             }
         }
-        // Aloha ʻOe (Liliʻuokalani, 1878), the chorus, legato where a steel
-        // player would slide.
+        // Aloha ʻOe (Liliʻuokalani, 1878), the chorus: length in eighths, key,
+        // and whether the bar slides there from the note before.
         "aloha" => {
-            let b = secs / 17.0;
-            let m: [(f64, f64, u8, f32); 17] = [
-                (0.0, 1.05, 67, 0.75),
-                (1.0, 0.55, 72, 0.6),
-                (1.5, 2.0, 76, 0.7),
-                (3.5, 0.5, 74, 0.7),
-                (4.0, 1.05, 72, 0.7),
-                (5.0, 0.55, 69, 0.55),
-                (5.5, 2.3, 72, 0.7),
-                (8.0, 1.05, 67, 0.75),
-                (9.0, 0.55, 72, 0.6),
-                (9.5, 1.5, 76, 0.75),
-                (11.0, 0.55, 74, 0.6),
-                (11.5, 0.5, 72, 0.65),
-                (12.0, 1.05, 71, 0.7),
-                (13.0, 0.5, 72, 0.6),
-                (13.5, 0.5, 71, 0.6),
-                (14.0, 0.5, 69, 0.6),
-                (14.5, 2.0, 67, 0.75),
+            const TUNE: [(f64, u8, bool); 42] = [
+                (1.0, 67, false), (1.0, 67, false), (1.0, 66, true),
+                (2.0, 64, true), (2.0, 67, true), (1.0, 72, true), (1.0, 64, false), (1.0, 64, false), (1.0, 64, false),
+                (2.0, 62, true), (2.0, 67, true), (2.0, 71, true), (1.0, 67, false), (1.0, 67, false),
+                (1.0, 66, false), (1.0, 66, false), (1.0, 66, false), (1.0, 67, true), (1.0, 69, true), (1.0, 68, true), (1.0, 69, true), (1.0, 72, true),
+                (4.0, 71, true), (3.0, 67, true), (1.0, 66, false),
+                (2.0, 64, true), (2.0, 67, true), (3.0, 72, true), (1.0, 64, false),
+                (1.0, 62, false), (1.0, 62, false), (1.0, 67, true), (1.0, 67, false), (3.0, 71, true), (1.0, 67, false),
+                (3.0, 66, false), (1.0, 67, true), (1.0, 71, true), (2.0, 69, true), (1.0, 66, true),
+                (6.0, 67, true), (1.0, 67, false),
             ];
-            for (t, d, n, v) in m {
-                note(0.1 + t * b, d * b, n, v);
+            let b = (secs - 1.0) / TUNE.iter().map(|x| x.0).sum::<f64>();
+            let mut t = 0.1;
+            for (i, (d, n, slid)) in TUNE.iter().enumerate() {
+                // Held into the next note if that one is slid to.
+                let over = TUNE.get(i + 1).is_some_and(|x| x.2);
+                note(t, d * b * if over { 1.12 } else { 0.92 }, *n, if *slid { 0.6 } else { 0.72 });
+                t += d * b;
             }
         }
         "scale" => {

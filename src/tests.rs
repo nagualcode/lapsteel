@@ -577,9 +577,6 @@ fn screenshots() {
     load(&params, "Koa Porch");
     pose(&params, &[(2, 5.0, 0.25), (3, 5.0, 0.2), (4, 5.0, 0.3)], true);
     shoot("docs/screenshot-koa.png", &params, ui::WINDOW_W, ui::WINDOW_H);
-    load(&params, "Western Swing");
-    pose(&params, &[(1, 10.0, 0.25), (3, 11.0, 0.2), (5, 12.0, 0.3), (6, 12.0, 0.2)], true);
-    shoot("docs/screenshot-plank.png", &params, ui::WINDOW_W, ui::WINDOW_H);
 }
 
 /// `cargo test --release --lib screenshot_sizes -- --ignored`, then look at
