@@ -45,4 +45,4 @@ echo = 0.0
 echo_time = 0.14
 room = 0.42
 noise = 0.0
-output = 0.0
+output = -8.0

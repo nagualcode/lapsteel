@@ -296,4 +296,42 @@ mod tests {
         // Peak volts across 3.2 Ω: 5 W is 5.7 V.
         assert!((3.0..10.0).contains(&p1), "{p1} V");
     }
+
+    /// Two tones 110 Hz apart: whatever the amplifier adds falls on
+    /// multiples of 110 Hz. Anything between them would be aliasing or a
+    /// solver that does not settle.
+    #[test]
+    fn distortion_stays_on_the_grid() {
+        let fs = 96_000.0;
+        for (volume, amp) in [(0.4f32, 0.15f64), (1.0, 0.3)] {
+            let mut a = Combo::new(fs);
+            let k = ComboKnobs { volume, treble: 0.6, bass: 0.4 };
+            let n = 96_000usize;
+            let x: Vec<f64> = (0..2 * n)
+                .map(|i| {
+                    let t = i as f64 / fs;
+                    let w = std::f64::consts::TAU;
+                    f64::from(a.run((amp * ((w * 440.0 * t).sin() + (w * 550.0 * t).sin())) as f32, &k, 0.0))
+                })
+                .skip(n)
+                .collect();
+            // One second: every multiple of 1 Hz is an exact bin.
+            let bin = |f: f64| {
+                let (mut re, mut im) = (0.0, 0.0);
+                for (i, v) in x.iter().enumerate() {
+                    let p = std::f64::consts::TAU * f * i as f64 / fs;
+                    re += v * p.cos();
+                    im += v * p.sin();
+                }
+                (re * re + im * im).sqrt() / n as f64
+            };
+            let on = bin(440.0).max(bin(550.0));
+            let mut off = 0.0f64;
+            for i in 1..60 {
+                off = off.max(bin(110.0 * f64::from(i) + 37.0)).max(bin(110.0 * f64::from(i) + 64.0));
+            }
+            let rel = 20.0 * (off / on).log10();
+            assert!(rel < -70.0, "volume {volume}: {rel:.1} dB off the grid");
+        }
+    }
 }

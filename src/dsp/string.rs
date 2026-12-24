@@ -147,6 +147,9 @@ pub struct SteelString {
     ride_amp: f32,
     ride_y: f32,
     rng: Rng,
+    /// The pick has a chance of its own, so that turning the bar noise does
+    /// not change the plucks.
+    rng_pick: Rng,
     /// What was sounding when the string was stopped dead (flux rate, force):
     /// it fades instead of being cut.
     last: [f32; 2],
@@ -255,6 +258,7 @@ impl SteelString {
             ride_amp: 0.0,
             ride_y: 0.0,
             rng: Rng::new(seed.wrapping_mul(0x9E37_79B1) ^ 0x51EE_7000),
+            rng_pick: Rng::new(seed.wrapping_mul(0x85EB_CA77) ^ 0x7E57),
             last: [0.0; 2],
             tail: [0.0; 2],
             fade: (-1.0 / (0.0012 * fs)).exp() as f32,
@@ -418,7 +422,10 @@ impl SteelString {
         self.ride_inc = (self.spec.grain as f32 * v / self.fs).min(0.45);
         // Riding faster than the string can follow, the bar skips from ridge
         // to ridge and the noise stops growing.
-        self.ride_amp = t.noise * self.spec.ridge as f32 * BAR_NOISE * (v / (v + 0.12));
+        // A hand goes lighter over a string that has nearly died.
+        let ring = self.v2.sqrt();
+        let press = (ring / (ring + 0.06)).sqrt();
+        self.ride_amp = t.noise * press * self.spec.ridge as f32 * BAR_NOISE * (v / (v + 0.12));
     }
 
     /// Run `n` samples, adding into `o`.
@@ -612,7 +619,7 @@ impl SteelString {
         let ease = t * t * (3.0 - 2.0 * t);
         let speed = 6.0 * t * (1.0 - t) / p.pull as f32;
         let hold = if p.age < p.pull { 1.0 } else { 1.0 - (p.age - p.pull) as f32 / p.release as f32 };
-        p.rough += 0.22 * (p.scrape * p.s.pull * self.rng.bi() - p.rough);
+        p.rough += 0.22 * (p.scrape * p.s.pull * self.rng_pick.bi() - p.rough);
         let mut s = [0.0f32; 2];
         for a in 0..2 {
             let want = p.s.dir[a] * (p.s.pull * ease + p.rough);
@@ -637,7 +644,7 @@ impl SteelString {
         let k = self.palm_k.max(3);
         let free = self.at(k);
         let t = self.palm_left as f32 / self.palm_len as f32;
-        let beta = 0.62 * (3.0 * t).min(1.0);
+        let beta = 0.88 * (3.0 * t).min(1.0);
         self.push(k, [-beta * free[0], -beta * free[1]]);
         self.palm_left -= 1;
     }

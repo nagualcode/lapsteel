@@ -101,9 +101,21 @@ impl Default for Controls {
     }
 }
 
-/// Airborne part of the bar's scrape in front of a hollow guitar, against the
-/// part that goes through the bridge.
-const SCRAPE: f32 = 3.0;
+/// On the recorded hollow guitar the scrape sits 30–40 dB under the notes,
+/// 15–20 dB at its loudest: about 10 dB less than the electric's ridge model
+/// would send through the body.
+const KOA_NOISE: f32 = 0.32;
+/// Airborne part of the scrape, against the part that goes through the
+/// bridge.
+const SCRAPE: f32 = 1.2;
+
+/// A note that falls on one of the body's two strong modes is louder and
+/// shorter: the top takes its energy. Extra loss, nepers per period
+/// [INFER: a guitar's note there dies in two or three seconds].
+fn wolf(f0: f64) -> f32 {
+    let near = |f: f64, w: f64| (-((f0 - f) / w).powi(2)).exp();
+    (0.012 * near(215.8, 14.0) + 0.008 * near(116.0, 8.0)) as f32
+}
 
 /// Scale length, m.
 fn scale_of(b: Build) -> f64 {
@@ -374,8 +386,8 @@ impl Engine {
                 mute: o.mute,
                 mute_t60: c.hands.block,
                 ghost: c.ghost,
-                noise: c.bar_noise,
-                bar_loss: 0.0,
+                noise: c.bar_noise * if c.build == Build::Koa { KOA_NOISE } else { 1.0 },
+                bar_loss: if c.build == Build::Koa { wolf(midi_hz(f64::from(o.pitch), f64::from(c.a4))) } else { 0.0 },
             };
             st.tick(&t, TICK);
             st.run(TICK, &mut Outs { emf: &mut self.emf, force: &mut self.force, air: &mut self.air });
@@ -393,7 +405,7 @@ impl Engine {
         for i in 0..TICK {
             let src = if koa {
                 let scrape = self.air_ring.run(self.air_hp.run(self.air[i]));
-                0.105 * self.body.run(self.force[i]) + c.bar_noise * SCRAPE * scrape
+                0.042 * self.body.run(self.force[i]) + c.bar_noise * SCRAPE * scrape
             } else {
                 self.circuit.run(self.emf[i] * EMF)
             };
@@ -411,7 +423,7 @@ impl Engine {
                 trem = 1.0 - 0.62 * c.knobs.intensity * (0.5 - 0.5 * (std::f32::consts::TAU * self.trem_ph).cos());
             }
             line[i] = match c.amp {
-                AmpMode::Stage => self.twin.run(jack, c.noise) * (1.0 / 11.0),
+                AmpMode::Stage => self.twin.run(jack, c.noise) * (1.0 / 20.0),
                 AmpMode::Combo => {
                     // A spring unit in front of the little amp, as they were
                     // sold; it is played through the same valves.

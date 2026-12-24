@@ -56,6 +56,27 @@ fn script(name: &str, secs: f64) -> Vec<(f64, E)> {
                 }
             }
         }
+        // A bit of everything a pair of hands does: two picked notes, a
+        // slide up and back, a chord that slides, a last note left to ring.
+        "phrase" => {
+            let b = secs / 14.0;
+            for (t, d, n, v) in [
+                (0.0, 0.9, 60u8, 0.7),
+                (1.0, 1.1, 64, 0.65),
+                (2.0, 1.1, 67, 0.75),
+                (3.0, 1.5, 69, 0.55),
+                (3.9, 0.9, 72, 0.6),
+                (5.5, 1.6, 57, 0.8),
+                (5.5, 1.6, 60, 0.75),
+                (5.5, 1.6, 64, 0.75),
+                (7.0, 1.8, 62, 0.6),
+                (7.0, 1.8, 65, 0.6),
+                (7.0, 1.8, 69, 0.6),
+                (9.5, 3.0, 67, 0.95),
+            ] {
+                note(0.1 + t * b, d * b, n, v);
+            }
+        }
         "chimes" => {
             for (k, n) in [64u8, 67, 72, 76, 74, 72].iter().enumerate() {
                 note(0.1 + k as f64 * secs / 6.5, secs / 6.5 * 0.9, *n, 0.75);
