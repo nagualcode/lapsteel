@@ -122,6 +122,8 @@ pub struct Engine {
     n: usize,
     strung: Option<(Build, Tuning, f32, f32)>,
     sensed: Option<(Build, f32)>,
+    /// Where the pickup is on its way to `pickup_at`, m.
+    pickup_at: f32,
     circuit: Circuit,
     body: Body,
     air_hp: HighPass,
@@ -171,6 +173,7 @@ impl Engine {
             n,
             strung: None,
             sensed: None,
+            pickup_at: c.pickup_at,
             circuit: Circuit::new(fs),
             body: Body::new(fs),
             air_hp: HighPass::new(1400.0, fs),
@@ -240,11 +243,14 @@ impl Engine {
             self.sensed = None;
         }
         let sense = Self::sense(c.build);
-        if self.sensed != Some((c.build, c.pickup_at)) {
+        // The pickup slides along its rail rather than jumping.
+        let gap = c.pickup_at - self.pickup_at;
+        self.pickup_at = if gap.abs() < 1e-5 || self.sensed.is_none() || self.asleep { c.pickup_at } else { self.pickup_at + 0.01 * gap };
+        if self.sensed != Some((c.build, self.pickup_at)) {
             for s in &mut self.strings {
-                s.set_pickup(sense, c.pickup_at);
+                s.set_pickup(sense, self.pickup_at);
             }
-            self.sensed = Some((c.build, c.pickup_at));
+            self.sensed = Some((c.build, self.pickup_at));
         }
         self.circuit.set(&sense, c.tone);
     }
@@ -346,12 +352,11 @@ impl Engine {
         self.force = [0.0; TICK];
         self.air = [0.0; TICK];
         for s in 0..self.n {
-            if let Some((i, stroke, fresh)) = self.player.due[s] {
-                let st = &mut self.strings[i];
-                if fresh {
-                    st.stop();
-                }
-                st.pluck(stroke);
+            if self.player.lift[s] {
+                self.strings[s].stop();
+            }
+            if let Some(stroke) = self.player.due[s] {
+                self.strings[s].pluck(stroke);
             }
         }
         let mut any = false;

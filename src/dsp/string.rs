@@ -99,9 +99,12 @@ pub struct SteelString {
     /// Round trip in the buffer (samples) and its ramp per sample.
     d: f32,
     dd: f32,
+    d_to: f32,
     /// Whole period, samples.
     period: f32,
     f0: f64,
+    /// The string changed: work the loop out again.
+    stale: bool,
     ap_a: f32,
     ap: [[f32; 2]; AP],
     sh_b0: [f32; 3],
@@ -213,8 +216,10 @@ impl SteelString {
             qi: 0,
             d: 200.0,
             dd: 0.0,
+            d_to: 200.0,
             period: 218.0,
             f0: 0.0,
+            stale: true,
             ap_a: 0.0,
             ap: [[0.0; 2]; AP],
             sh_b0: [1.0; 3],
@@ -263,10 +268,11 @@ impl SteelString {
         s
     }
 
-    /// A different string on the same peg (tuning, age or scale changed).
+    /// Another string on the same peg (its age or the concert pitch changed);
+    /// what is ringing goes on.
     pub fn restring(&mut self, spec: StringSpec) {
         self.spec = spec;
-        self.f0 = 0.0;
+        self.stale = true;
     }
 
     pub fn set_pickup(&mut self, sense: Sense, at: f32) {
@@ -358,8 +364,9 @@ impl SteelString {
         let stretch = (0.5 * share * s.ea_over_t * slope).min(0.035);
         let f0 = (t.f0 * (1.0 + stretch)).clamp(20.0, 0.12 * fs);
         self.ghost = t.ghost;
-        if self.f0 == 0.0 || (f0 / self.f0 - 1.0).abs() > 1e-7 {
+        if self.stale || self.f0 == 0.0 || (f0 / self.f0 - 1.0).abs() > 1e-7 {
             let first = self.f0 == 0.0;
+            self.stale = false;
             self.f0 = f0;
             let p = fs / f0;
             let w0 = std::f64::consts::TAU / p;
@@ -378,14 +385,14 @@ impl SteelString {
                 lag += (r.atan() - (hf * r).atan()) / w0;
             }
             self.period = p as f32;
-            let target = ((p - lag) as f32).clamp(4.0, (N - 8) as f32);
+            self.d_to = ((p - lag) as f32).clamp(4.0, (N - 8) as f32);
             if first {
-                self.d = target;
+                self.d = self.d_to;
             }
-            self.dd = (target - self.d) / n as f32;
-        } else {
-            self.dd = 0.0;
         }
+        // No bar moves faster than half the speed of the wave.
+        let way = self.d_to - self.d;
+        self.dd = if way.abs() < 1e-4 { 0.0 } else { (way / n as f32).clamp(-0.5, 0.5) };
         // Loss common to all partials.
         let base = s.loss[0] / self.f0 + s.end_loss + f64::from(t.bar_loss) + 0.5 * f64::from(leak(self.ghost)).powi(2);
         let palm = if t.mute > 0.0 { f64::from(t.mute) * 6.9 / (f64::from(t.mute_t60) * self.f0) } else { 0.0 };
@@ -483,8 +490,10 @@ impl SteelString {
                 self.back_lp += 0.55 * (r - self.back_lp);
                 let at_bar = self.buf[self.w.wrapping_sub(half) & MASK][0];
                 self.back[(self.bw + 1) & 2047] = 0.0;
+                // Opposite signs: what crosses is lost on the other side, so
+                // the pair can trade energy but never make any.
                 self.back[self.bw & 2047] += back_g * self.back_lp + tc * at_bar;
-                self.queue[(self.qi + half) & QMASK][0] += tc * self.back_lp;
+                self.queue[(self.qi + half) & QMASK][0] -= tc * self.back_lp;
                 self.bw = self.bw.wrapping_add(1);
             }
             // Waves sent to the bridge by the pick, the palm and the bar.
@@ -762,5 +771,24 @@ mod tests {
                 println!("open {open} f0 {f0} partial {n}: loop {got:.1} dB/s, formula {:.1}", 8.686 * want);
             }
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_stop() {
+        let show = |v: &[f32]| v.chunks(24).map(|c| format!("{:.0}", c.iter().fold(0.0f32, |a, b| if b.abs() > a.abs() { *b } else { a }))).collect::<Vec<_>>().join(" ");
+        let mut r = Rig::new(67.0, 466.16);
+        r.s.pluck(stroke(1.5e-3));
+        r.run(0.05, |_, _| {});
+        r.t.f0 = 698.46;
+        r.s.stop();
+        r.s.pluck(stroke(1.5e-3));
+        r.emf.clear();
+        r.run(0.007, |_, _| {});
+        println!("reused: {}", show(&r.emf));
+        let mut r = Rig::new(67.0, 698.46);
+        r.s.pluck(stroke(1.5e-3));
+        r.run(0.007, |_, _| {});
+        println!("fresh:  {}", show(&r.emf));
     }
 }

@@ -78,6 +78,10 @@ struct Finger {
     rider: bool,
     mute: f32,
     chime: bool,
+    /// Bend (semitones) and pressure sent for this key alone, and as the
+    /// hand follows them.
+    lean: [f32; 2],
+    lean_s: [f32; 2],
 }
 
 /// The state of one string for this tick, as the engine needs it.
@@ -94,9 +98,7 @@ pub struct Order {
 #[derive(Clone, Copy)]
 struct Pending {
     at: f32,
-    string: usize,
     stroke: Stroke,
-    fresh: bool,
 }
 
 pub struct Player {
@@ -137,9 +139,12 @@ pub struct Player {
     rng: Rng,
     /// Vibrato bar travel right now, m (for the editor).
     pub roll: f32,
-    /// Strokes due now: string, stroke, and whether the string must be
-    /// silenced first (it was ringing elsewhere).
-    pub due: [Option<(usize, Stroke, bool)>; NS],
+    /// Strokes due now, per string.
+    pub due: [Option<Stroke>; NS],
+    /// Strings the bar leaves to come down somewhere else: what was ringing
+    /// stops now.
+    pub lift: [bool; NS],
+    lifted: [bool; NS],
 }
 
 impl Player {
@@ -155,6 +160,8 @@ impl Player {
             rider: false,
             mute: 0.0,
             chime: false,
+            lean: [0.0; 2],
+            lean_s: [0.0; 2],
         };
         Self {
             fingers: [f; NS],
@@ -189,6 +196,8 @@ impl Player {
             rng: Rng::new(seed ^ 0xA10A),
             roll: 0.0,
             due: [None; NS],
+            lift: [false; NS],
+            lifted: [false; NS],
         }
     }
 
@@ -210,6 +219,8 @@ impl Player {
         }
         self.pending = [None; NS];
         self.due = [None; NS];
+        self.lift = [false; NS];
+        self.lifted = [false; NS];
         self.sustain = false;
         self.bar_age = 1e3;
         self.gesture_age = 1e3;
@@ -254,9 +265,28 @@ impl Player {
             self.bend = v;
         }
     }
-    /// Per-note bend of MIDI 2.0, semitones, on the string that has the key.
-    pub fn set_note_bend(&mut self, chan: u8, st: f32) {
-        self.chan_bend[usize::from(chan & 15)] = st;
+    /// Bend of one key alone, semitones.
+    pub fn set_key_bend(&mut self, key: u8, st: f32) {
+        if let Some(s) = self.string_of(key) {
+            self.fingers[s].lean[0] = st;
+        }
+    }
+    /// Pressure on one key alone, 0..1.
+    pub fn set_key_pressure(&mut self, key: u8, v: f32) {
+        if let Some(s) = self.string_of(key) {
+            self.fingers[s].lean[1] = v;
+        }
+    }
+    /// Wheel, bend and pressure back to rest.
+    pub fn reset_controllers(&mut self) {
+        self.wheel = 0.0;
+        self.pressure = 0.0;
+        self.bend = 0.0;
+        self.chan_bend = [0.0; 16];
+        self.chan_press = [0.0; 16];
+        self.chan_slide = [0.5; 16];
+        self.chime_pedal = false;
+        self.pedal(false);
     }
     pub fn set_slide(&mut self, chan: u8, v: f32) {
         self.chan_slide[usize::from(chan & 15)] = v;
@@ -405,7 +435,7 @@ impl Player {
                 if vel > k.repick {
                     let chime = self.fingers[s].chime;
                     let stroke = self.stroke(s, to, vel, chime, k, 0.5);
-                    self.pending[s] = Some(Pending { at: k.strum * r as f32, string: s, stroke, fresh: false });
+                    self.pending[s] = Some(Pending { at: k.strum * r as f32, stroke });
                 }
             } else if self.fingers[s].n == 0 {
                 self.fingers[s].state = State::Blocked;
@@ -429,7 +459,7 @@ impl Player {
         let pull = (force * at * (len - at) / (self.tension[s] * len)).min(5.0e-3);
         // Finger picks pull up and across; the angle is never the same.
         let ang = 0.62 + 0.16 * k.loose * self.rng.gauss();
-        Stroke { pull, at, hard: (k.hard + 0.18 * (v - 0.5)).clamp(0.0, 1.0), dir: [ang.cos(), ang.sin()], chime }
+        Stroke { pull, at, hard: (k.hard + 1.4 * k.touch * (vel - 0.75)).clamp(0.0, 1.0), dir: [ang.cos(), ang.sin()], chime }
     }
 
     pub fn note_on(&mut self, key: u8, vel: f32, chan: u8, k: &Hands) {
@@ -485,13 +515,18 @@ impl Player {
         f.rider = false;
         f.mute = 0.0;
         f.chime = chime;
+        f.lean = [0.0; 2];
+        f.lean_s = [0.0; 2];
         f.since = -dur;
-        // The chord rolls under the thumb.
+        // The chord rolls under the thumb, unless the keys are already
+        // rolled slower than that.
         let at = k.strum * self.in_gesture as f32 * (1.0 + 0.25 * k.loose * self.rng.bi());
+        let at = (at - self.gesture_age).max(0.0);
         self.in_gesture += 1;
+        self.lifted[s] |= old.state != State::Idle && !same;
         self.bar = fret;
         self.bar_age = 0.0;
-        self.pending[s] = Some(Pending { at, string: s, stroke, fresh: old.state != State::Idle && !same });
+        self.pending[s] = Some(Pending { at, stroke });
     }
 
     /// Send the bar on string `s` to `to`. `human`: how much this movement
@@ -578,7 +613,7 @@ impl Player {
             self.wander[i] += (self.wander_t[i] - self.wander[i]) * (dt / 0.35).min(1.0);
         }
         let rolling = self.fingers[..self.n].iter().any(|f| f.state == State::Ringing && f.since > k.vib_delay);
-        let press = self.wheel > 0.01 || self.pressure > 0.01 || k.mpe;
+        let press = self.press_s[16] > 0.01 || k.mpe || self.fingers[..self.n].iter().any(|f| f.lean_s[1] > 0.01);
         if rolling || press {
             let hz = k.vib_hz * (1.0 + 0.06 * k.loose.max(0.15) * self.wander[0]);
             self.vib_ph += hz * dt;
@@ -611,7 +646,10 @@ impl Player {
             // Vibrato: grows over a third of a second, rests while sliding.
             let env = ((f.since - k.vib_delay) / 0.32).clamp(0.0, 1.0);
             let env = env * env * (3.0 - 2.0 * env);
-            let extra = self.press_s[16] + if k.mpe { self.press_s[chan] } else { 0.0 };
+            for i in 0..2 {
+                f.lean_s[i] += (f.lean[i] - f.lean_s[i]) * (dt / [0.006, 0.03][i]).min(1.0);
+            }
+            let extra = self.press_s[16] + f.lean_s[1] + if k.mpe { self.press_s[chan] } else { 0.0 };
             let width = (k.vib * env + 34.0 * extra.min(1.5)) * wide;
             let fret = f.path.pos() - self.open[s];
             let len = self.scale * 2f32.powf(-fret / 12.0);
@@ -621,7 +659,7 @@ impl Player {
             if f.state == State::Ringing {
                 self.roll = x;
             }
-            let bend = self.bend_s.v + if k.mpe { self.chan_s[chan] } else { 0.0 };
+            let bend = self.bend_s.v + f.lean_s[0] + if k.mpe { self.chan_s[chan] } else { 0.0 };
             let st = f.path.pos() + bend + shift(x, len);
             // Semitones per second → metres per second along the string.
             let mps = len * (std::f32::consts::LN_2 / 12.0);
@@ -629,13 +667,14 @@ impl Player {
             let roll_v = width * M_PER_CENT * std::f32::consts::TAU * k.vib_hz;
             out[s] = Order { pitch: st, speed: v.abs() + 0.10 * roll_v.min(0.4), mute: f.mute, live: f.state != State::Idle };
         }
+        self.lift = std::mem::take(&mut self.lifted);
         // Strokes whose time has come.
         for i in 0..NS {
             self.due[i] = None;
             if let Some(p) = &mut self.pending[i] {
                 p.at -= dt;
                 if p.at <= 0.0 {
-                    self.due[i] = Some((p.string, p.stroke, p.fresh));
+                    self.due[i] = Some(p.stroke);
                     self.pending[i] = None;
                 }
             }

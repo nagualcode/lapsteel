@@ -87,7 +87,7 @@ pub struct LapsteelParams {
     /// Pick to bridge.
     #[param(name = "Pick Position", short_name = "Position", group = "Picks", range = "linear(20, 280)", default = 115.0, format = "fmt_mm")]
     pub pick_at: FloatParam,
-    /// Fingertip … steel fingerpick.
+    /// What touches the string: flesh, nail, plastic, steel.
     #[param(name = "Pick", group = "Picks", range = "linear(0, 1)", default = 0.68, format = "fmt_pick")]
     pub hard: FloatParam,
     #[param(name = "Touch", group = "Picks", range = "linear(0, 1)", default = 0.5, unit = "%")]
@@ -204,9 +204,9 @@ impl LapsteelParams {
     }
     pub fn fmt_pick(&self, v: f64) -> String {
         match v {
-            v if v < 0.2 => "Fingertip".into(),
+            v if v < 0.2 => "Flesh".into(),
             v if v < 0.45 => "Nail".into(),
-            v if v < 0.75 => "Thumbpick".into(),
+            v if v < 0.75 => "Plastic".into(),
             _ => "Steel".into(),
         }
     }
