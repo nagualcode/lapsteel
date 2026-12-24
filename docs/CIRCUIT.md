@@ -161,7 +161,7 @@ All of this is [DESIGN], on the evidence of §4.
 | `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
 | VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |
 | Speed, one core of a cloud x86 server, 48 kHz | 35–40× real time playing (default), 25× with the big amplifier |
-| Audio Unit, macOS, Windows | **not tested** |
+| macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10 without its window tests; `auval -strict` on the Audio Unit |
 | Any DAW | **not tested** |
 | MPE and MIDI 2.0 with a real controller | **not tested** |
 | Ears | **not tested** |
