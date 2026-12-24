@@ -424,7 +424,7 @@ impl Engine {
                 bar_loss: if koa { wolf(f0) } else { 0.0 },
             });
         }
-        let any = n_live > 0;
+        let mut any = n_live > 0;
         // Four strings at a time, then two; an odd one takes an idle string
         // along.
         if n_live % 2 == 1 {
@@ -443,6 +443,9 @@ impl Engine {
         }
         for &s in &live[..n_live] {
             self.levels[s] = self.strings[s].level * 1000.0;
+        }
+        for st in &mut self.strings {
+            any |= st.fade(&mut emf, &mut force);
         }
         if koa {
             let sound = self.body.block(&force);

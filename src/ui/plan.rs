@@ -186,37 +186,38 @@ pub fn lines(g: usize, rows: usize) -> (Vec<usize>, usize) {
     (starts, best[rows][n].0.0)
 }
 
-/// A group with a place: its rectangle, how many lines its items take, and
-/// how high they are.
+/// A group with a place, and the places of its controls.
 pub struct Placed {
     pub g: usize,
     pub r: Rect,
-    pub rows: usize,
-    pub row_h: f32,
+    pub cells: Vec<(&'static Item, Rect)>,
 }
 
 impl Placed {
-    /// Where each item goes. Lines with cells to spare share them out.
-    pub fn cells(&self, title_h: f32) -> Vec<(&'static Item, Rect)> {
-        let items = GROUPS[self.g].items;
-        let (starts, _) = lines(self.g, self.rows);
-        let mut out = Vec::with_capacity(items.len());
+    /// Group `g` in `r`: under `title_h` for its name, `rows` lines of
+    /// `row_h`. Lines with room to spare share it out.
+    fn new(g: usize, r: Rect, title_h: f32, rows: usize, row_h: f32) -> Self {
+        let items = GROUPS[g].items;
+        let (starts, _) = lines(g, rows);
+        let mut cells = Vec::with_capacity(items.len());
         for (l, &a) in starts.iter().enumerate() {
             let b = starts.get(l + 1).copied().unwrap_or(items.len());
-            let unit = (self.r.width() - 2.0 * MARGIN) / items[a..b].iter().map(|i| i.span).sum::<usize>() as f32;
-            let mut x = self.r.left() + MARGIN;
-            let y = self.r.top() + title_h + l as f32 * self.row_h;
+            let unit = (r.width() - 2.0 * MARGIN) / items[a..b].iter().map(|i| i.span).sum::<usize>() as f32;
+            let mut x = r.left() + MARGIN;
+            let y = r.top() + title_h + l as f32 * row_h;
             for it in &items[a..b] {
                 let w = unit * it.span as f32;
-                out.push((it, Rect::from_min_size(pos2(x, y), vec2(w, self.row_h - 2.0))));
+                cells.push((it, Rect::from_min_size(pos2(x, y), vec2(w, row_h - 2.0))));
                 x += w;
             }
         }
-        out
+        Self { g, r, cells }
     }
 }
 
 pub struct Plan {
+    /// The window this was made for.
+    pub win: Rect,
     pub header: Rect,
     /// The picture; may be empty in very small windows.
     pub art: Rect,
@@ -241,6 +242,8 @@ const SHAPES: [&[(&[usize], usize)]; 7] = [
 
 /// Of all the arrangements and sizes that fit, the one that balances large
 /// controls against a large picture. If none fits, one group at a time.
+/// It takes a while to look at them all: keep the result until the window
+/// changes.
 pub fn plan(win: Rect) -> Plan {
     let head_h = HEADER.min(0.13 * win.height()).max(36.0);
     let header = Rect::from_min_size(win.min, vec2(win.width(), head_h));
@@ -285,12 +288,12 @@ pub fn plan(win: Rect) -> Plan {
             let mut x = inner.left();
             for (&g, &c) in gs.iter().zip(&cols) {
                 let pw = unit * c as f32 + 2.0 * MARGIN;
-                groups.push(Placed { g, r: Rect::from_min_size(pos2(x, y), vec2(pw, ph)), rows: *rows, row_h: CELL_H * s });
+                groups.push(Placed::new(g, Rect::from_min_size(pos2(x, y), vec2(pw, ph)), TITLE_H * s, *rows, CELL_H * s));
                 x += pw + GAP;
             }
             y += ph + GAP;
         }
-        return Plan { header, art, ruler, tabs: None, groups, s, title_h: TITLE_H * s };
+        return Plan { win, header, art, ruler, tabs: None, groups, s, title_h: TITLE_H * s };
     }
     // Tabs: the tab is the title. As few lines as the width allows; the
     // picture gets what the largest group leaves.
@@ -326,8 +329,8 @@ pub fn plan(win: Rect) -> Plan {
         .map(|g| {
             let room = |r: usize| (body.width() / lines(g, r).1 as f32).min(body.height() / r as f32 - 0.33 * CELL_H * s);
             let rows = (rows[g]..=6).filter(|&r| body.height() / r as f32 >= 0.99 * row_h).max_by(|a, b| room(*a).total_cmp(&room(*b))).unwrap_or(rows[g]);
-            Placed { g, r: body, rows, row_h: body.height() / rows as f32 }
+            Placed::new(g, body, 0.0, rows, body.height() / rows as f32)
         })
         .collect();
-    Plan { header, art, ruler, tabs: Some(tabs), groups, s, title_h: 0.0 }
+    Plan { win, header, art, ruler, tabs: Some(tabs), groups, s, title_h: 0.0 }
 }

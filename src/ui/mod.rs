@@ -6,10 +6,12 @@
 //! - [`paint`]: the three grounds, the lettering, the shapes;
 //! - [`controls`]: the drawings one can take hold of;
 //! - [`picture`]: the strings and the hands, and the pick and pickup below;
-//! - [`library`]: the presets.
+//! - [`library`]: the presets;
+//! - [`clock`]: when to paint, and when not to.
 //!
 //! No virtual keyboard: play it from yours.
 
+pub mod clock;
 pub mod controls;
 pub mod library;
 pub mod paint;
@@ -20,8 +22,10 @@ use crate::params::KauaitarParams;
 use crate::params::KauaitarParamsParamId as P;
 use egui::{Align2, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use paint::{GROUNDS, Look, load_hand, mix, text};
-use plan::{GROUPS, plan};
+use plan::{GROUPS, Plan, plan};
+use std::sync::Arc;
 use truce_core::editor::PluginContext;
+use truce_egui::EditorUi;
 
 pub const WINDOW_W: u32 = 1240;
 pub const WINDOW_H: u32 = 700;
@@ -39,9 +43,51 @@ pub fn visuals() -> egui::Visuals {
     v
 }
 
-pub fn kauaitar_ui(ui: &mut Ui, ctx: &Ctx) {
+/// The plan for this window, made again only when it has changed.
+fn planned(ui: &Ui, win: Rect) -> Arc<Plan> {
+    let id = egui::Id::new("kauaitar-plan");
+    let kept = ui.ctx().data(|d| d.get_temp::<Arc<Plan>>(id)).filter(|p| p.win == win);
+    kept.unwrap_or_else(|| {
+        let p = Arc::new(plan(win));
+        ui.ctx().data_mut(|d| d.insert_temp(id, p.clone()));
+        p
+    })
+}
+
+/// The editor as the framework keeps it: from one opening of the window to
+/// the next.
+pub struct Window {
+    params: Arc<KauaitarParams>,
+    clock: clock::Clock,
+    open: bool,
+}
+
+impl Window {
+    pub fn new(params: Arc<KauaitarParams>) -> Self {
+        Self { params, clock: clock::Clock::default(), open: false }
+    }
+}
+
+impl EditorUi<KauaitarParams> for Window {
+    fn opened(&mut self, _: &Ctx) {
+        // Another window: the clock of the last one is of no use to it.
+        self.clock.stop();
+        self.open = true;
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &Ctx) {
+        let moves = kauaitar_ui(ui, ctx);
+        // (Pictures are taken without a window.)
+        if self.open {
+            self.clock.painted(ui.ctx(), &self.params, moves);
+        }
+    }
+}
+
+/// One frame. Returns whether anything in it moves by itself.
+pub fn kauaitar_ui(ui: &mut Ui, ctx: &Ctx) -> bool {
     let win = ui.max_rect();
-    let p = plan(win);
+    let p = planned(ui, win);
     let g = &GROUNDS[controls::enum_index(ctx, P::Build, 3)];
     let k = Look { safe: win, s: p.s, g, hand: load_hand(ui.ctx()) };
     ui.painter().rect_filled(win, CornerRadius::ZERO, g.ground);
@@ -49,7 +95,7 @@ pub fn kauaitar_ui(ui: &mut Ui, ctx: &Ctx) {
     picture::ruler(ui, ctx, k, p.ruler);
 
     let show = |ui: &mut Ui, placed: &plan::Placed| {
-        for (it, cell) in placed.cells(p.title_h) {
+        for &(it, cell) in &placed.cells {
             controls::control(ui, ctx, k, it, cell, g.accent[placed.g]);
         }
     };
@@ -86,9 +132,7 @@ pub fn kauaitar_ui(ui: &mut Ui, ctx: &Ctx) {
         library::header(ui, ctx, k, p.header, &mut shelf);
         library::browser(ui, ctx, k, Rect::from_min_max(pos2(win.left(), p.header.bottom()), win.max), &mut shelf);
     }
-    // While something sounds, thirty frames a second. Otherwise only a look
-    // now and then, in case the host has moved a control or a key is down.
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(if moves { 33 } else { 90 }));
+    moves
 }
 
 #[cfg(test)]

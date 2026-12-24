@@ -25,6 +25,8 @@ use truce_core::editor::PluginContextReadF32;
 
 /// Nut to bridge, mm.
 const SCALE_MM: f32 = 571.0;
+/// A string that moves less than this over the pickup (mm) is still.
+pub const AUDIBLE: f32 = 0.004;
 
 /// Share of the string's length left of a fret.
 fn along(fret: f32) -> f32 {
@@ -147,13 +149,13 @@ pub fn picture(ui: &mut Ui, ctx: &Ctx, k: Look, a: Rect) -> bool {
         pick: std::array::from_fn(|s| if level[s] > 0.02 { 0.07 + 0.012 * s as f32 } else { 9.0 }),
         fret: [5.0; NS],
     });
-    let sounding = |s: usize| held >> s & 1 == 1 || level[s] > 0.004;
+    let sounding = |s: usize| held >> s & 1 == 1 || level[s] > AUDIBLE;
     let (mut sum, mut weight) = (0.0, 0.0);
     for s in 0..n {
         // A string nobody plays follows its nearest neighbour that is.
         let src = (0..n).filter(|&q| sounding(q)).min_by_key(|&q| q.abs_diff(s) * 2 + usize::from(q > s));
         let want = src.map_or(mem.fret[s], |q| load_f32(&sh.fret[q]).clamp(0.0, 40.0));
-        let jump = (want - mem.fret[s]).abs() > 1.5 && src == Some(s) && mem.level[s] < 0.004;
+        let jump = (want - mem.fret[s]).abs() > 1.5 && src == Some(s) && mem.level[s] < AUDIBLE;
         mem.fret[s] = if first || jump { want } else { mem.fret[s] + (want - mem.fret[s]) * (dt * 26.0).min(1.0) };
         if level[s] > 1.5 * mem.level[s] + 0.01 {
             mem.pick[s] = 0.0;
@@ -210,48 +212,44 @@ pub fn picture(ui: &mut Ui, ctx: &Ctx, k: Look, a: Rect) -> bool {
         fat[s] *= tight;
         fat[s + 1] *= tight;
     }
-    // Half-height of fish `s` at `x`: head at the bar, tail at the bridge.
-    let body = |s: usize, x: f32, side: f32| {
+    // Back and belly of fish `s` at `x`: head at the bar, tail at the bridge.
+    let body = |s: usize, x: f32| -> (f32, f32) {
         let x0 = stop(s);
         let t = ((x - x0) / (z.bridge - x0)).clamp(0.0, 1.0);
-        let breath = 1.0 + 0.10 * (now * (5.0 + 0.7 * s as f32) + 5.0 * t + side).sin();
-        fat[s] * breath * (PI * t.powf([0.44, 0.62, 0.50, 0.72][s % 4])).sin().max(0.0).powf(1.15)
+        let half = fat[s] * (PI * t.powf([0.44, 0.62, 0.50, 0.72][s % 4])).sin().max(0.0).powf(1.15);
+        let breath = |side: f32| 1.0 + 0.10 * (now * (5.0 + 0.7 * s as f32) + 5.0 * t + side).sin();
+        let y = z.y(s as f32);
+        (y - half * breath(0.0), y + half * breath(1.7))
+    };
+    // More slices at the head, where the outlines bend most, and where the
+    // shore rises steeply.
+    let slices = |x0: f32| (0..=N).map(move |i| lerp(x0, z.bridge, (i as f32 / N as f32).powi(2)));
+    let paint = |edges: Vec<(Pos2, Pos2)>, col: Color32| {
+        let (top, bottom): (Vec<Pos2>, Vec<Pos2>) = edges.into_iter().unzip();
+        ribbon(&pt, &top, &bottom, col);
     };
     for s in (0..n).rev().filter(|&s| fat[s] > 1.0) {
-        let y = z.y(s as f32);
-        // More slices at the head, where the outline bends most.
-        let (up, down): (Vec<Pos2>, Vec<Pos2>) = (0..=N)
-            .map(|i| {
-                let x = lerp(stop(s), z.bridge, (i as f32 / N as f32).powi(2));
-                (pos2(x, y - body(s, x, 0.0)), pos2(x, y + body(s, x, 1.7)))
-            })
-            .unzip();
-        ribbon(&pt, &up, &down, sea[s % 4]);
-        // Over land the colours change places. The shore rises steeply:
-        // look closely where it begins.
-        let first = stop(s).max(l);
-        let (a, b): (Vec<Pos2>, Vec<Pos2>) = (0..=N)
-            .filter_map(|i| {
-                let x = lerp(first, z.bridge, (i as f32 / N as f32).powi(2));
-                let h = z.island(build, x);
-                let (t, b) = ((y - body(s, x, 0.0)).max(z.mid() - h), (y + body(s, x, 1.7)).min(z.mid() + h));
-                (h > 0.0 && b >= t).then(|| (pos2(x, t), pos2(x, b)))
-            })
-            .unzip();
-        ribbon(&pt, &a, &b, land[s % 4]);
+        let edge = |x: f32| {
+            let (back, belly) = body(s, x);
+            (pos2(x, back), pos2(x, belly))
+        };
+        paint(slices(stop(s)).map(edge).collect(), sea[s % 4]);
+        // Over land the colours change places.
+        let ashore = slices(stop(s).max(l)).filter_map(|x| {
+            let h = z.island(build, x);
+            let (back, belly) = body(s, x);
+            let (t, b) = (back.max(z.mid() - h), belly.min(z.mid() + h));
+            (h > 0.0 && b >= t).then(|| (pos2(x, t), pos2(x, b)))
+        });
+        paint(ashore.collect(), land[s % 4]);
     }
     for s in (0..n - 1).filter(|&s| fat[s] > 1.0 && fat[s + 1] > 1.0) {
         // Where two swim into each other.
-        let (y0, y1) = (z.y(s as f32), z.y((s + 1) as f32));
-        let first = stop(s).max(stop(s + 1));
-        let (a, b): (Vec<Pos2>, Vec<Pos2>) = (0..=N)
-            .filter_map(|i| {
-                let x = lerp(first, z.bridge, (i as f32 / N as f32).powi(2));
-                let (t, b) = (y0 - body(s, x, 0.0), y1 + body(s + 1, x, 1.7));
-                (b > t).then(|| (pos2(x, t), pos2(x, b)))
-            })
-            .unzip();
-        ribbon(&pt, &a, &b, if build == 0 { g.yellow } else { g.solid });
+        let both = slices(stop(s).max(stop(s + 1))).filter_map(|x| {
+            let (t, b) = (body(s, x).0, body(s + 1, x).1);
+            (b > t).then(|| (pos2(x, t), pos2(x, b)))
+        });
+        paint(both.collect(), if build == 0 { g.yellow } else { g.solid });
     }
 
     // The strings, over the fish.
@@ -267,7 +265,7 @@ pub fn picture(ui: &mut Ui, ctx: &Ctx, k: Look, a: Rect) -> bool {
             let long = z.bridge - x;
             let r = (0.42 * fat[s]).min(0.36 * room);
             let c = pos2(x + (0.17 * long).max(2.2 * r + 10.0 * u), y);
-            let skin = if c.y.max(z.mid()) - c.y.min(z.mid()) < z.island(build, c.x) { land[s % 4] } else { sea[s % 4] };
+            let skin = if (c.y - z.mid()).abs() < z.island(build, c.x) { land[s % 4] } else { sea[s % 4] };
             pt.circle_filled(c, r, if skin == g.paper { g.yellow } else { g.paper });
             pt.circle_filled(c - vec2(0.28 * r, 0.0), 0.52 * r, g.solid);
         }

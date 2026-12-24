@@ -6,7 +6,6 @@ use super::plan::{Kind, MIN_CELL};
 use super::*;
 use crate::presets;
 use egui::Pos2;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use truce::prelude::*;
 use truce_core::editor::PluginContextReadF32;
@@ -35,7 +34,7 @@ fn the_plan_fits_every_window() {
         for placed in &p.groups {
             assert!(inside.contains_rect(placed.r), "{w}x{h} group {}: {:?}", placed.g, placed.r);
             assert!(p.ruler.bottom() <= placed.r.top() + 0.5, "{w}x{h} ruler over group {}", placed.g);
-            let cells = placed.cells(p.title_h);
+            let cells = &placed.cells;
             for (i, (it, r)) in cells.iter().enumerate() {
                 assert!(placed.r.expand(0.5).contains_rect(*r), "{w}x{h} {:?} leaves its field", it.kind);
                 assert!(r.width() / it.ids.len() as f32 >= MIN_CELL - 0.5 && r.height() >= 44.0, "{w}x{h} {:?}: {:.0} x {:.0}", it.kind, r.width(), r.height());
@@ -80,7 +79,9 @@ fn live(params: &Arc<KauaitarParams>) -> Ctx {
 /// One frame of the editor with these events.
 fn frame(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), events: Vec<egui::Event>) {
     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size.0, size.1))), events, focused: true, ..Default::default() };
-    let _ = egui.run_ui(input, |ui| kauaitar_ui(ui, ctx));
+    let _ = egui.run_ui(input, |ui| {
+        kauaitar_ui(ui, ctx);
+    });
 }
 
 fn click(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), at: Pos2) {
@@ -112,7 +113,7 @@ fn find(size: (f32, f32), id: P) -> (&'static plan::Item, Rect, Look) {
     let p = plan(win);
     let k = Look { safe: win, s: p.s, g: &GROUNDS[0], hand: true };
     let want: u32 = id.into();
-    let (it, r) = p.groups.iter().flat_map(|g| g.cells(p.title_h)).find(|(it, _)| it.ids.iter().any(|(i, _)| u32::from(*i) == want)).expect("a control for every parameter");
+    let &(it, r) = p.groups.iter().flat_map(|g| &g.cells).find(|(it, _)| it.ids.iter().any(|(i, _)| u32::from(*i) == want)).expect("a control for every parameter");
     (it, r, k)
 }
 
@@ -294,4 +295,36 @@ fn every_parameter_has_a_control() {
     let mut all: Vec<u32> = KauaitarParams::new().param_infos().iter().map(|i| i.id).collect();
     all.sort_unstable();
     assert_eq!(ids, all);
+}
+
+/// What a frame costs before it reaches the graphics card.
+/// `cargo test --release --lib --no-default-features editor_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn editor_cost() {
+    use crate::params::store_f32;
+    let (params, ctx, egui) = editor();
+    for (name, sounding) in [("at rest", false), ("four strings sounding", true)] {
+        let mut best = f64::MAX;
+        let mut size = (0, 0);
+        for round in 0..200 {
+            for s in 0..4 {
+                store_f32(&params.ui.level[s + 2], if sounding { 0.3 + 0.01 * (round % 7) as f32 } else { 0.0 });
+                store_f32(&params.ui.fret[s + 2], 9.0);
+            }
+            params.ui.held.store(if sounding { 0b11_1100 } else { 0 }, Ordering::Relaxed);
+            let input = egui::RawInput { screen_rect: Some(window(SIZE)), time: Some(f64::from(round) / 30.0), focused: true, ..Default::default() };
+            let t = std::time::Instant::now();
+            let out = egui.run_ui(input, |ui| {
+                kauaitar_ui(ui, &ctx);
+            });
+            let shapes = egui.tessellate(out.shapes, 2.0);
+            best = best.min(t.elapsed().as_secs_f64());
+            size = shapes.iter().fold((0, 0), |a, p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(m) => (a.0 + m.vertices.len(), a.1 + m.indices.len() / 3),
+                egui::epaint::Primitive::Callback(_) => a,
+            });
+        }
+        println!("{name}: {:.2} ms a frame, {} vertices, {} triangles", 1e3 * best, size.0, size.1);
+    }
 }

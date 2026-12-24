@@ -3,10 +3,10 @@
 //! This is the part of the instrument that runs every sample for every
 //! string, so it goes through the vector unit: each quantity is a row of
 //! lanes, (vertical, lateral) of the first string, then of the second, and
-//! so on. A string that sounds alone has a silent one for company. The
-//! arithmetic is the same in every lane and in either size of pack, so a
-//! string sounds the same to the last bit whoever it shares one with (there
-//! is a test).
+//! so on. A string that sounds alone has a silent one for company. Whoever
+//! a string shares its pack with, it sounds the same: to the last bit as
+//! long as nobody in the pack is being touched, within the rounding error
+//! otherwise (there is a test).
 //!
 //! Nothing that leaves the bridge is back within a tick, unless the string
 //! is very short. So the samples of a tick go through each step of the loop
@@ -192,7 +192,7 @@ pub fn run<const S: usize, const V: usize>(mut st: [&mut SteelString; S], o: &mu
         q.v2 = v2[s];
         q.flux0 = flux[s];
         q.last = [emf[s], force[s]];
-        q.settle(peak[s], o.emf, o.force);
+        q.settle(peak[s]);
     }
 }
 
@@ -348,5 +348,66 @@ fn stretch<const S: usize, const V: usize, const N: usize>(st: &mut [&mut SteelS
     F4::add_up(&force, &mut o.force[from..from + N]);
     for s in st.iter_mut() {
         s.advance::<N>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pickup::HORSESHOE;
+    use super::super::string::{Stroke, Touch};
+    use super::super::strings::StringSpec;
+    use super::super::midi_hz;
+    use super::*;
+
+    const FS: f64 = 96_000.0;
+
+    fn string(key: f64) -> SteelString {
+        let mut s = SteelString::new(StringSpec::new(key, 0.5715, 440.0, 0.0, 0.0, FS), FS, key as u32);
+        s.set_pickup(HORSESHOE, 0.0445);
+        s
+    }
+
+    fn stroke() -> Stroke {
+        Stroke { pull: 1.5e-3, at: 0.115, hard: 0.6, dir: [0.82, 0.57], chime: false }
+    }
+
+    /// Half a second of strings `S`, all under the same rolling, humming bar.
+    /// The first of them is picked at once, the others when `picked` says so.
+    fn play<const S: usize, const V: usize>(keys: [f64; S], me: usize, picked: impl Fn(usize) -> Option<usize>) -> Vec<f32> {
+        let mut st = keys.map(string);
+        st[me].pluck(stroke());
+        for k in 0..(0.5 * FS) as usize / TICK {
+            for s in 0..S {
+                if s != me && picked(s) == Some(k) {
+                    st[s].pluck(stroke());
+                }
+                if st[s].active {
+                    let roll = 0.2 * (k as f64 * 0.0055).sin();
+                    st[s].tick(&Touch { f0: midi_hz(keys[s] + 5.0 + roll, 440.0), speed: 0.03, mute: 0.0, mute_t60: 0.1, ghost: 0.3, noise: 1.0, bar_loss: 0.0 });
+                }
+            }
+            let (mut emf, mut force, mut air) = ([0.0; TICK], [0.0; TICK], [0.0; TICK]);
+            run::<S, V>(st.each_mut(), &mut Outs { emf: &mut emf, force: &mut force, air: &mut air });
+        }
+        st[me].buf.iter().flatten().copied().collect()
+    }
+
+    /// Whoever shares its pack, and in whichever lane, a string rings the
+    /// same.
+    #[test]
+    fn company_does_not_change_a_string() {
+        let alone = play::<2, 1>([57.0, 60.0], 0, |_| None);
+        let rms = |x: &mut dyn Iterator<Item = f32>| x.map(|v| f64::from(v) * f64::from(v)).sum::<f64>().sqrt();
+        let whole = rms(&mut alone.iter().copied());
+        let rest = |other: Vec<f32>| 20.0 * (rms(&mut alone.iter().zip(&other).map(|(a, b)| a - b)) / whole).max(1e-12).log10();
+        for (name, limit, other) in [
+            ("in the second lane", -200.0, play::<2, 1>([60.0, 57.0], 1, |_| None)),
+            ("in a pack of four, the others idle", -200.0, play::<4, 2>([52.0, 55.0, 57.0, 60.0], 2, |_| None)),
+            ("next to three that are being picked", -90.0, play::<4, 2>([52.0, 55.0, 57.0, 60.0], 2, |s| Some(400 * (s + 1)))),
+        ] {
+            let d = rest(other);
+            eprintln!("{name}: {d:.0} dB");
+            assert!(d < limit, "{name}: {d:.0} dB");
+        }
     }
 }

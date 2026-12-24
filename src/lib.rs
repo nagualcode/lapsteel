@@ -221,7 +221,7 @@ impl PluginLogic for Kauaitar {
     }
 
     fn editor(params: Arc<Self::Params>) -> Box<dyn Editor> {
-        EguiEditor::new(params, (ui::WINDOW_W, ui::WINDOW_H), ui::kauaitar_ui)
+        EguiEditor::with_ui(params.clone(), (ui::WINDOW_W, ui::WINDOW_H), ui::Window::new(params))
             .with_visuals(ui::visuals())
             .resizable(true)
             .min_size((ui::MIN_W, ui::MIN_H))

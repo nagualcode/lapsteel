@@ -571,6 +571,46 @@ fn reusing_a_string_does_not_click() {
     assert!(step < 3.0 * fresh, "largest step {step}, a pick makes {fresh}");
 }
 
+/// A strummed chord takes ringing strings somewhere else: each is let go of
+/// at once and picked a moment later. In between it fades, it is not cut.
+#[test]
+fn strings_waiting_for_the_strum_do_not_click() {
+    let fs = 48_000.0;
+    let mut c = plain();
+    c.hands.overlap = Overlap::Pick;
+    c.hands.block = 3.0;
+    c.hands.strum = 0.06;
+    // Third differences: the notes hardly show in them, a corner does.
+    let click = |x: &[f32]| x.windows(4).fold(0.0f32, |m, w| m.max((w[3] - w[0] - 3.0 * (w[2] - w[1])).abs()));
+    let (mut worst, mut lifted) = (0.0f32, 0);
+    for shift in 0..8u8 {
+        let mut e = Engine::new(fs, SERIAL);
+        // Every string rings …
+        let all = [50, 53, 57, 60, 62, 65, 69, 72];
+        for k in all {
+            e.note_on(k, 0.8, 0, &c);
+        }
+        let before = render(&mut e, &c, 1.2 + 0.0007 * f64::from(shift));
+        for k in all {
+            e.note_off(k, 0, &c);
+        }
+        // … and four of them are wanted elsewhere.
+        for k in [55, 59, 62, 67] {
+            e.note_on(k + shift % 3, 0.8, 0, &c);
+        }
+        // The first stroke needs two milliseconds to pull its string.
+        let mut after = before[before.len() - 3..].to_vec();
+        for _ in 0..96 / 8 {
+            after.extend(render(&mut e, &c, 8.0 / fs));
+            lifted += e.player.lift.iter().filter(|l| **l).count();
+        }
+        worst = worst.max(click(&after) / click(&before[before.len() - 4800..]));
+        eprintln!("{shift}: {:.5} against {:.5}, {lifted} lifted", click(&after), click(&before[before.len() - 4800..]));
+    }
+    assert!(lifted > 16, "only {lifted} strings were let go of");
+    assert!(worst < 1.5, "letting go makes a corner {worst:.1} times what the strings do by themselves");
+}
+
 /// What a player sees after a chord: used by the pictures below.
 fn pose(params: &KauaitarParams, frets: &[(usize, f32, f32)], sustain: bool) {
     let ui = &params.ui;
@@ -658,4 +698,37 @@ fn screenshot_sizes() {
         shoot(&format!("target/sizes/{name}.png"), &params, w, h);
     }
     crate::ui::tests::OPEN.store(false, Ordering::Relaxed);
+}
+
+/// Private memory of an engine that has played a chord, KB (Linux only).
+/// One case per run, since freed memory would be used again:
+/// `RATE=48000 ECHO=0 cargo test --release --lib --no-default-features engine_memory -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn engine_memory() {
+    let private = || -> usize {
+        let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+        s.lines().find_map(|l| l.strip_prefix("Private_Dirty:")).and_then(|l| l.trim().trim_end_matches(" kB").trim().parse().ok()).unwrap_or(0)
+    };
+    let var = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let rate = var("RATE", 48_000.0);
+    let mut c = KauaitarParams::new().controls();
+    c.echo = var("ECHO", 0.0) as f32;
+    let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+    let mut play = || {
+        let mut e = Engine::new(rate, SERIAL);
+        for k in [60, 64, 67, 69] {
+            e.note_on(k, 0.8, 0, &c);
+        }
+        for _ in 0..(rate / 512.0) as usize {
+            e.process(&c, &mut l, &mut r);
+        }
+        e
+    };
+    let mut all: Vec<Engine> = Vec::with_capacity(64);
+    let zero = private();
+    all.push(play());
+    let one = private();
+    all.extend((0..40).map(|_| play()));
+    println!("{rate} Hz, echo {}: the first {} KB, each further one {} KB", c.echo, one - zero, (private() - one) / 40);
 }

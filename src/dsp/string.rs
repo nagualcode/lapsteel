@@ -174,6 +174,7 @@ pub struct SteelString {
     /// it fades instead of being cut.
     pub(super) last: [f32; 2],
     tail: [f32; 2],
+    /// What is left of it after a sample.
     fade: f32,
     /// Peak displacement seen by the pickup during the last tick, m.
     pub level: f32,
@@ -662,30 +663,35 @@ impl SteelString {
         self.w = (self.w + N) & self.mask;
     }
 
-    /// After the loop has run a tick: what is left of a string stopped dead,
-    /// and whether this one has died.
-    pub(super) fn settle(&mut self, peak: f32, emf: &mut [f32], force: &mut [f32]) {
-        let n = emf.len();
-        if self.tail != [0.0; 2] {
-            for i in 0..n {
-                emf[i] += self.tail[0];
-                force[i] += self.tail[1];
-                self.tail[0] *= self.fade;
-                self.tail[1] *= self.fade;
-            }
-            if self.tail[0].abs() < 1e-5 && self.tail[1].abs() < 1e-8 {
-                self.tail = [0.0; 2];
-            }
-        }
+    /// After the loop has run a tick: has this string died?
+    pub(super) fn settle(&mut self, peak: f32) {
         self.level = peak;
         if self.pick.is_none() && peak < 3e-9 {
-            self.quiet += n as u32;
+            self.quiet += TICK as u32;
             if self.quiet as f32 > 0.08 * self.fs {
                 self.clear();
             }
         } else {
             self.quiet = 0;
         }
+    }
+
+    /// What is left of a string that was stopped dead, whether it has been
+    /// picked again or not. Returns whether there was anything.
+    pub fn fade(&mut self, emf: &mut [f32; TICK], force: &mut [f32; TICK]) -> bool {
+        if self.tail == [0.0; 2] {
+            return false;
+        }
+        for (emf, force) in emf.iter_mut().zip(force) {
+            *emf += self.tail[0];
+            *force += self.tail[1];
+            self.tail[0] *= self.fade;
+            self.tail[1] *= self.fade;
+        }
+        if self.tail[0].abs() < 1e-5 && self.tail[1].abs() < 1e-8 {
+            self.tail = [0.0; 2];
+        }
+        true
     }
 
     /// Velocity under a point `k` samples from the bridge (`w` is the cell
@@ -808,6 +814,7 @@ mod tests {
                 self.s.tick(&self.t);
                 let (mut a, mut b, mut c) = ([0.0f32; TICK], [0.0f32; TICK], [0.0f32; TICK]);
                 crate::dsp::pack::run::<2, 1>([&mut self.s, &mut self.idle], &mut Outs { emf: &mut a, force: &mut b, air: &mut c });
+                self.s.fade(&mut a, &mut b);
                 self.emf.extend_from_slice(&a);
                 self.force.extend_from_slice(&b);
                 let k = (0.25 * self.s.period) as usize;
