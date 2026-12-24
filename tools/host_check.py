@@ -44,7 +44,7 @@ for sr in (44100, 48000, 96000):
     ref = None
     for block in (512, 32, 64, 441, 2048):
         p = load_plugin(PATH)
-        p.noise = 0.0 if hasattr(p, "noise") else None
+        p.hum = 0.0
         a = p(midi(), duration=SECS, sample_rate=sr, buffer_size=block, reset=True)
         l = a[0]
         ok = np.isfinite(a).all() and 0.05 < np.abs(a).max() <= 1.0

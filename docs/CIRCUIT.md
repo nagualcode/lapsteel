@@ -158,11 +158,11 @@ All of this is [DESIGN], on the evidence of §4.
 | | |
 |---|---|
 | Unit and plug-in tests | 51, with the allocation checker on (and a test that it can fail) |
-| `pluginval` 1.0.4, strictness 10, Linux, windows included | pass (VST3) |
+| `pluginval` 1.0.4, strictness 10, Linux, with its editor tests | pass (VST3) |
 | `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
 | VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |
 | Speed, one core of a cloud x86 server, 48 kHz | 35–40× real time playing (default), 25× with the big amplifier |
-| macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10 without its window tests; `auval -strict` on the Audio Unit |
+| macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10, editor tests skipped; `auval -strict` on the Audio Unit |
 | Any DAW | **not tested** |
 | MPE and MIDI 2.0 with a real controller | **not tested** |
 | Ears | **not tested** |
