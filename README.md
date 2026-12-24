@@ -302,7 +302,7 @@ Do not move a published tag; make a new patch version. The macOS files are signe
 
 - **Presets are in `factory/`, not `presets/`.** The build tool copies a folder called `presets` into the host's own preset browser, next to the plug-in's list.
 - **`request_repaint_after` paints all the time**, see §7. So does anything in egui that calls it, such as tooltips.
-- **After installing a new Audio Unit**, macOS may keep the old one: `killall -9 AudioComponentRegistrar`, and restart the host.
+- **After installing a new Audio Unit**, macOS may keep the old one, since the build tool writes the same version into every bundle: `killall -9 AudioComponentRegistrar`, and restart the host.
 - **A pack always has two or four strings.** An odd one takes a silent string along. Code in `pack.rs` must not write back the state of a string that is not `active`.
 - **`stop()` is not the end of the sound.** Call `fade()` for every string in every tick, sounding or not, or there is a click when a chord takes a ringing string somewhere else.
 - **New enum values go last**, in the parameter enums too: sessions save the index. (Automation saves a position between the first and the last value, and does move when one is added.)
