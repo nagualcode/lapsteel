@@ -1,8 +1,8 @@
 [package]
-name = "lapsteel"
+name = "kauaitar"
 version = "0.1.0"
 edition = "2024"
-description = "Lapsteel: a Hawaiian lap steel guitar modelled from the bar down"
+description = "Kauaitar: a Hawaiian lap steel guitar modelled from the bar down"
 authors = ["Jardim Sonoro", "nagualcode"]
 license = "MIT"
 repository = "https://github.com/nagualcode/lapsteel"
@@ -11,12 +11,12 @@ repository = "https://github.com/nagualcode/lapsteel"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [[bin]]
-name = "lapsteel-standalone"
+name = "kauaitar-standalone"
 path = "src/main.rs"
 required-features = ["standalone"]
 
 [[bin]]
-name = "lapsteel-render"
+name = "kauaitar-render"
 path = "src/bin/render.rs"
 
 [features]

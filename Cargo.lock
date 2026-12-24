@@ -883,6 +883,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kauaitar"
+version = "0.1.0"
+dependencies = [
+ "clap-sys",
+ "egui",
+ "hound",
+ "truce",
+ "truce-au",
+ "truce-clap",
+ "truce-core",
+ "truce-egui",
+ "truce-standalone",
+ "truce-test",
+ "truce-vst3",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -920,23 +937,6 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
-]
-
-[[package]]
-name = "lapsteel"
-version = "0.1.0"
-dependencies = [
- "clap-sys",
- "egui",
- "hound",
- "truce",
- "truce-au",
- "truce-clap",
- "truce-core",
- "truce-egui",
- "truce-standalone",
- "truce-test",
- "truce-vst3",
 ]
 
 [[package]]

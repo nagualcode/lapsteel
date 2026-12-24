@@ -13,7 +13,7 @@ use super::room::Room;
 use super::stage_amp::{AmpKnobs, StageAmp};
 use super::string::{Outs, SteelString, Touch};
 use super::strings::{Tuning, set as string_set};
-use super::{HighPass, NS, Smooth, TICK, midi_hz};
+use super::{HOP, HighPass, NS, Smooth, TICK, audio_taper, larger, midi_hz, pack, smaller};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Build {
@@ -144,8 +144,10 @@ pub struct Engine {
     air_hp: HighPass,
     air_ring: super::Biquad,
     combo: Combo,
-    tank: Tank,
     stage: StageAmp,
+    /// The springs, in whichever amplifier is switched on.
+    tank: Tank,
+    amp: AmpMode,
     dec: Decimator,
     cab: Cab,
     echo: Echo,
@@ -154,13 +156,17 @@ pub struct Engine {
     pedal: Smooth,
     swell: f32,
     gain: Smooth,
+    /// Output knob as last seen (dB), and the gain it asks for.
+    level: (f32, f32),
     /// Recent peak of the output, and how it forgets.
     crest: f32,
     k_crest: f32,
-    trem_ph: f32,
-    emf: [f32; TICK],
-    force: [f32; TICK],
-    air: [f32; TICK],
+    /// Tremolo for the amplifiers that do not bring their own: where it is
+    /// in its cycle, and its gain there.
+    trem_ph: f64,
+    trem: f32,
+    /// Share of the springs in the mix, and the knob it came from.
+    wet: (f32, f32),
     out: [[f32; TICK]; 2],
     /// Host samples of `out` already handed over, and available.
     given: usize,
@@ -197,8 +203,9 @@ impl Engine {
             air_hp: HighPass::new(1400.0, fs),
             air_ring: super::Biquad::new(super::Bq::Peak(9.0), 2900.0, 2.0, fs),
             combo: Combo::new(fs),
-            tank: Tank::new(fs),
             stage: StageAmp::new(fs),
+            tank: Tank::new(fs),
+            amp: c.amp,
             dec: Decimator::new(factor),
             cab: Cab::new(host),
             echo: Echo::new(host),
@@ -207,12 +214,12 @@ impl Engine {
             pedal: Smooth::new(1.0, k),
             swell: 1.0,
             gain: Smooth::new(1.0, (1.0 / (0.01 * host)) as f32),
+            level: (0.0, 1.0),
             crest: 0.0,
             k_crest: (-1.0 / (0.4 * host)).exp() as f32,
             trem_ph: 0.0,
-            emf: [0.0; TICK],
-            force: [0.0; TICK],
-            air: [0.0; TICK],
+            trem: 1.0,
+            wet: (-1.0, 0.0),
             out: [[0.0; TICK]; 2],
             given: 0,
             avail: 0,
@@ -222,7 +229,6 @@ impl Engine {
             probe: [0.0; 2],
             orders: [Order::default(); NS],
         };
-        e.stage.set(&c.knobs);
         e.fit_out(&c);
         e
     }
@@ -322,8 +328,8 @@ impl Engine {
         self.air_hp.clear();
         self.air_ring.clear();
         self.combo.clear();
-        self.tank.clear();
         self.stage.clear();
+        self.tank.clear();
         self.dec.reset();
         self.cab.clear();
         self.echo.clear();
@@ -355,133 +361,24 @@ impl Engine {
         }
     }
 
-    /// One control tick: `TICK` internal samples.
+    /// One control tick: `TICK` internal samples through every stage in turn.
     fn block(&mut self, c: &Controls) {
-        let hosts = TICK / self.factor;
+        let dt = (TICK as f64 / self.fs) as f32;
         if self.asleep && c.noise <= 0.0 && self.player.at_rest() {
             self.out = [[0.0; TICK]; 2];
             // The hand's clock keeps running.
-            self.player.tick((TICK as f64 / self.fs) as f32, &c.hands, &[false; NS]);
+            self.player.tick(dt, &c.hands, &[false; NS]);
             return;
         }
         self.fit_out(c);
-        let dt = (TICK as f64 / self.fs) as f32;
-        let alive: [bool; NS] = std::array::from_fn(|i| self.strings[i].active);
-        let orders = self.player.tick(dt, &c.hands, &alive);
-        self.orders = orders;
-        self.emf = [0.0; TICK];
-        self.force = [0.0; TICK];
-        self.air = [0.0; TICK];
-        for s in 0..self.n {
-            if self.player.lift[s] {
-                self.strings[s].stop();
-            }
-            if let Some(stroke) = self.player.due[s] {
-                self.strings[s].pluck(stroke);
-            }
-        }
-        let mut any = false;
-        for s in 0..self.n {
-            let st = &mut self.strings[s];
-            if !st.active {
-                self.levels[s] = 0.0;
-                continue;
-            }
-            any = true;
-            let o = &orders[s];
-            let t = Touch {
-                f0: midi_hz(f64::from(o.pitch), f64::from(c.a4)),
-                speed: o.speed,
-                mute: o.mute,
-                mute_t60: c.hands.block,
-                ghost: c.ghost,
-                noise: c.bar_noise * if c.build == Build::Koa { KOA_NOISE } else { 1.0 },
-                bar_loss: if c.build == Build::Koa { wolf(midi_hz(f64::from(o.pitch), f64::from(c.a4))) } else { 0.0 },
-            };
-            st.tick(&t, TICK);
-            st.run(TICK, &mut Outs { emf: &mut self.emf, force: &mut self.force, air: &mut self.air });
-            self.levels[s] = st.level * 1000.0;
-        }
-        self.stage.set(&c.knobs);
-        self.cab.set(if c.amp == AmpMode::Stage { CabBox::TwoTwelve } else { CabBox::Eight }, c.mic);
-        let combo = ComboKnobs { volume: c.knobs.volume, treble: c.knobs.treble, bass: c.knobs.bass };
-        let koa = c.build == Build::Koa;
-        let k_swell = if c.swell > 0.002 { dt / TICK as f32 / c.swell } else { 1.0 };
-        let wet = super::audio_taper(f64::from(c.knobs.reverb)) as f32;
-        // The springs rest when nothing has moved them for a while.
-        let springs = wet > 0.0 && (any || self.tank.energy > 1e-8);
-        // Tremolo for the amplifiers that do not bring their own.
-        let trem_hz = 1.2 + 8.3 * c.knobs.speed * c.knobs.speed;
-        let mut line = [0.0f32; TICK];
-        for i in 0..TICK {
-            let src = if koa {
-                let scrape = self.air_ring.run(self.air_hp.run(self.air[i]));
-                0.018 * self.body.run(self.force[i]) + c.bar_noise * SCRAPE * scrape
-            } else {
-                self.circuit.run(self.emf[i] * EMF)
-            };
-            self.swell = (self.swell + k_swell).min(1.0);
-            self.pedal.step(c.pedal);
-            let sw = self.swell;
-            let jack = src * self.pedal.v * self.pedal.v * sw * sw * (3.0 - 2.0 * sw);
-            self.probe[0] = self.probe[0].max(jack.abs());
-            let mut trem = 1.0;
-            if c.knobs.intensity > 0.0 && c.amp != AmpMode::Stage {
-                self.trem_ph += trem_hz / self.fs as f32;
-                if self.trem_ph >= 1.0 {
-                    self.trem_ph -= 1.0;
-                }
-                trem = 1.0 - 0.62 * c.knobs.intensity * (0.5 - 0.5 * (std::f32::consts::TAU * self.trem_ph).cos());
-            }
-            line[i] = match c.amp {
-                AmpMode::Stage => self.stage.run(jack, c.noise) * (1.0 / 20.0),
-                AmpMode::Combo => {
-                    // A spring unit in front of the little amp, as they were
-                    // sold; it is played through the same valves.
-                    let r = if springs { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
-                    let v = self.combo.run((jack + 0.8 * wet * r) * trem, &combo, c.noise);
-                    self.probe[1] = self.probe[1].max(v.abs());
-                    v * (1.0 / 9.3)
-                }
-                AmpMode::Line => {
-                    let r = if springs { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
-                    (jack + 0.9 * wet * r) * trem * 2.0
-                }
-            };
-        }
-        let gain = 10f32.powf(c.output_db / 20.0);
-        let mut loud = 0.0f32;
-        for j in 0..hosts {
-            let mut x = self.dec.process(&line[j * self.factor..(j + 1) * self.factor]);
-            if c.amp != AmpMode::Line {
-                x = self.cab.run(x);
-            }
-            if c.echo > 0.0 || self.echo.energy > 1e-7 {
-                x += c.echo * self.echo.run(if c.echo > 0.0 { x } else { 0.0 }, c.echo, c.echo_time);
-            }
-            let (mut l, mut r) = (x, x);
-            if c.room > 0.0 || self.room.energy > 1e-7 {
-                let (a, b) = self.room.run(if c.room > 0.0 { x } else { 0.0 });
-                let g = 0.55 * c.room;
-                l += g * a;
-                r += g * b;
-            }
-            self.gain.step(gain);
-            let l = self.dc[0].run(l) * self.gain.v;
-            let r = self.dc[1].run(r) * self.gain.v;
-            // A ceiling at −1 dBFS that turns the level down instead of
-            // squaring the wave off: caught at once, let go in 400 ms.
-            // Below it, nothing is touched.
-            self.crest = l.abs().max(r.abs()).max(self.crest * self.k_crest);
-            let hold = if self.crest > CEILING { CEILING / self.crest } else { 1.0 };
-            let (l, r) = (l * hold, r * hold);
-            loud = loud.max(l.abs()).max(r.abs());
-            self.out[0][j] = l;
-            self.out[1][j] = r;
-        }
+        let mut x = [0.0f32; TICK];
+        let any = self.guitar(c, dt, &mut x);
+        self.volume_pedal(c, dt, &mut x);
+        self.amplifier(c, any, &mut x);
+        let loud = self.microphone(c, &x);
         // Sleep: strings still, nothing held, no hiss wanted, tails drained.
         if !any && c.noise <= 0.0 && loud < 3e-6 && self.player.at_rest() {
-            self.quiet += hosts;
+            self.quiet += TICK / self.factor;
             if self.quiet as f64 > 0.5 * self.host {
                 self.asleep = true;
                 self.out = [[0.0; TICK]; 2];
@@ -490,5 +387,196 @@ impl Engine {
             self.quiet = 0;
             self.asleep = false;
         }
+    }
+
+    /// Hands, strings, and the pickup or the body: volts at the jack in `x`.
+    /// Returns whether any string moves.
+    fn guitar(&mut self, c: &Controls, dt: f32, x: &mut [f32; TICK]) -> bool {
+        let alive: [bool; NS] = std::array::from_fn(|i| self.strings[i].active);
+        let orders = self.player.tick(dt, &c.hands, &alive);
+        self.orders = orders;
+        let koa = c.build == Build::Koa;
+        let mut live = [0usize; NS];
+        let mut n_live = 0;
+        for s in 0..self.n {
+            let st = &mut self.strings[s];
+            if self.player.lift[s] {
+                st.stop();
+            }
+            if let Some(stroke) = self.player.due[s] {
+                st.pluck(stroke);
+            }
+            if !st.active {
+                self.levels[s] = 0.0;
+                continue;
+            }
+            live[n_live] = s;
+            n_live += 1;
+            let o = &orders[s];
+            let f0 = midi_hz(f64::from(o.pitch), f64::from(c.a4));
+            st.tick(&Touch {
+                f0,
+                speed: o.speed,
+                mute: o.mute,
+                mute_t60: c.hands.block,
+                ghost: c.ghost,
+                noise: c.bar_noise * if koa { KOA_NOISE } else { 1.0 },
+                bar_loss: if koa { wolf(f0) } else { 0.0 },
+            });
+        }
+        let any = n_live > 0;
+        // Four strings at a time, then two; an odd one takes an idle string
+        // along.
+        if n_live % 2 == 1 {
+            live[n_live] = (0..NS).find(|&s| !self.strings[s].active).expect("eight pegs, an odd number in use");
+            n_live += 1;
+        }
+        let (mut emf, mut force, mut air) = ([0.0f32; TICK], [0.0f32; TICK], [0.0f32; TICK]);
+        let mut o = Outs { emf: &mut emf, force: &mut force, air: &mut air };
+        let mut left = &live[..n_live];
+        while let Some((i, rest)) = left.split_first_chunk::<4>() {
+            pack::run::<4, 2>(self.strings.get_disjoint_mut(*i).expect("strings"), &mut o);
+            left = rest;
+        }
+        if let Some((i, _)) = left.split_first_chunk::<2>() {
+            pack::run::<2, 1>(self.strings.get_disjoint_mut(*i).expect("strings"), &mut o);
+        }
+        for &s in &live[..n_live] {
+            self.levels[s] = self.strings[s].level * 1000.0;
+        }
+        if koa {
+            let sound = self.body.block(&force);
+            self.air_hp.block(&mut air);
+            for i in 0..TICK {
+                x[i] = 0.018 * sound[i] + c.bar_noise * SCRAPE * self.air_ring.run(f64::from(air[i])) as f32;
+            }
+        } else if any || !self.circuit.is_still() {
+            *x = emf.map(|e| e * EMF);
+            self.circuit.block(x);
+        }
+        any
+    }
+
+    /// The pedal under the foot, and the automatic one.
+    fn volume_pedal(&mut self, c: &Controls, dt: f32, x: &mut [f32; TICK]) {
+        let k_swell = if c.swell > 0.002 { dt / TICK as f32 / c.swell } else { 1.0 };
+        for x in x.iter_mut() {
+            self.swell = smaller(self.swell + k_swell, 1.0);
+            self.pedal.step(c.pedal);
+            let sw = self.swell;
+            *x = *x * self.pedal.v * self.pedal.v * sw * sw * (3.0 - 2.0 * sw);
+        }
+        self.probe[0] = x.iter().fold(self.probe[0], |m, x| larger(x.abs(), m));
+    }
+
+    /// Jack in, loudspeaker terminals out.
+    fn amplifier(&mut self, c: &Controls, any: bool, x: &mut [f32; TICK]) {
+        if self.amp != c.amp {
+            // Another amplifier has springs of its own, and they are still.
+            self.amp = c.amp;
+            self.tank.clear();
+        }
+        if c.amp == AmpMode::Stage {
+            self.stage.set(&c.knobs);
+            self.stage.block(x, &mut self.tank, c.noise);
+            for x in x {
+                *x *= 1.0 / 20.0;
+            }
+            return;
+        }
+        // A spring unit in front of the amplifier, as they were sold; it is
+        // played through the same valves. It rests when nothing has moved it
+        // for a while.
+        if self.wet.0 != c.knobs.reverb {
+            self.wet = (c.knobs.reverb, audio_taper(f64::from(c.knobs.reverb)) as f32);
+        }
+        let wet = self.wet.1 * if c.amp == AmpMode::Combo { 0.8 } else { 0.9 };
+        if wet > 0.0 && (any || self.tank.energy > 1e-8) {
+            let r = self.tank.block(&x.map(|x| x * 60.0));
+            for i in 0..TICK {
+                x[i] += wet * (r[i] * (1.0 / 60.0));
+            }
+        }
+        // Slow enough to be worked out once a tick and drawn straight in
+        // between.
+        if c.knobs.intensity > 0.0 {
+            let hz = 1.2 + 8.3 * c.knobs.speed * c.knobs.speed;
+            self.trem_ph = (self.trem_ph + f64::from(hz) * TICK as f64 / self.fs).fract();
+            let to = 1.0 - 0.62 * c.knobs.intensity * (0.5 - 0.5 * (std::f64::consts::TAU * self.trem_ph).cos() as f32);
+            let slope = (to - self.trem) / TICK as f32;
+            for i in 0..TICK {
+                x[i] *= self.trem + slope * (i + 1) as f32;
+            }
+            self.trem = to;
+        } else {
+            self.trem = 1.0;
+        }
+        if c.amp == AmpMode::Combo {
+            let knobs = ComboKnobs { volume: c.knobs.volume, treble: c.knobs.treble, bass: c.knobs.bass };
+            self.combo.block(x, &knobs, c.noise);
+            self.probe[1] = x.iter().fold(self.probe[1], |m, x| larger(x.abs(), m));
+            for x in x {
+                *x *= 1.0 / 9.3;
+            }
+        } else {
+            for x in x {
+                *x *= 2.0;
+            }
+        }
+    }
+
+    /// From the loudspeaker to the host: down to its rate, then cone,
+    /// microphone, echo, room and level. Returns the peak.
+    fn microphone(&mut self, c: &Controls, x: &[f32; TICK]) -> f32 {
+        let y = self.dec.block(x);
+        self.cab.set(if c.amp == AmpMode::Stage { CabBox::TwoTwelve } else { CabBox::Eight }, c.mic);
+        let gain = if self.level.0 == c.output_db { self.level.1 } else { 10f32.powf(c.output_db / 20.0) };
+        self.level = (c.output_db, gain);
+        let mut loud = 0.0f32;
+        for h in 0..TICK / self.factor / HOP {
+            let mut y: [f32; HOP] = y[h * HOP..(h + 1) * HOP].try_into().expect("hop");
+            if c.amp != AmpMode::Line {
+                self.cab.block(&mut y);
+            }
+            if c.echo > 0.0 || self.echo.energy > 1e-7 {
+                let r = self.echo.block(&if c.echo > 0.0 { y } else { [0.0; HOP] }, c.echo, c.echo_time);
+                for i in 0..HOP {
+                    y[i] += c.echo * r[i];
+                }
+            }
+            let mut out = [y, y];
+            if c.room > 0.0 || self.room.energy > 1e-7 {
+                let r = self.room.block(if c.room > 0.0 { y } else { [0.0; HOP] });
+                let g = 0.55 * c.room;
+                for (out, r) in out.iter_mut().zip(r) {
+                    for i in 0..HOP {
+                        out[i] += g * r[i];
+                    }
+                }
+            }
+            for (dc, out) in self.dc.iter_mut().zip(&mut out) {
+                dc.block(out);
+            }
+            let [l, r] = &mut out;
+            for i in 0..HOP {
+                self.gain.step(gain);
+                l[i] *= self.gain.v;
+                r[i] *= self.gain.v;
+                // A ceiling at −1 dBFS that turns the level down instead of
+                // squaring the wave off: caught at once, let go in 400 ms.
+                // Below it, nothing is touched.
+                let peak = larger(l[i].abs(), r[i].abs());
+                self.crest = larger(peak, self.crest * self.k_crest);
+                if self.crest > CEILING {
+                    let hold = CEILING / self.crest;
+                    l[i] *= hold;
+                    r[i] *= hold;
+                }
+                loud = larger(peak, loud);
+            }
+            self.out[0][h * HOP..(h + 1) * HOP].copy_from_slice(l);
+            self.out[1][h * HOP..(h + 1) * HOP].copy_from_slice(r);
+        }
+        loud
     }
 }

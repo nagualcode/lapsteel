@@ -4,7 +4,7 @@ Checks, at 44.1/48/96 kHz and blocks from 32 to 2048 samples: finite output, a
 sane peak, the same phrase whatever the block size, no impulsive events away from
 the note-ons, silence after everything is let go.
 
-usage: host_check.py [path/to/Lapsteel.vst3]"""
+usage: host_check.py [path/to/Kauaitar.vst3]"""
 import sys
 
 import numpy as np
@@ -12,7 +12,7 @@ from mido import Message
 from pedalboard import load_plugin
 from scipy.signal import butter, sosfiltfilt
 
-PATH = sys.argv[1] if len(sys.argv) > 1 else "target/bundles/Lapsteel.vst3"
+PATH = sys.argv[1] if len(sys.argv) > 1 else "target/bundles/Kauaitar.vst3"
 NOTES = [(0.10, 0.90, 60, 90), (1.00, 1.10, 64, 84), (2.00, 1.10, 67, 96), (3.00, 1.50, 69, 70), (3.90, 0.90, 72, 76),
          (5.50, 1.60, 57, 100), (5.50, 1.60, 60, 96), (5.50, 1.60, 64, 96), (7.00, 1.80, 62, 76), (7.00, 1.80, 65, 76), (7.00, 1.80, 69, 76)]
 SECS = 11.0

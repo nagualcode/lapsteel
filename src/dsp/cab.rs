@@ -59,13 +59,11 @@ impl Cab {
         }
     }
 
-    #[inline]
-    pub fn run(&mut self, x: f32) -> f32 {
-        let mut y = x;
-        for b in &mut self.bq {
-            y = b.run(y);
+    /// A stretch of signal, in place.
+    pub fn block(&mut self, x: &mut [f32]) {
+        for x in x {
+            *x = self.bq.iter_mut().fold(f64::from(*x), |x, b| b.run(x)) as f32;
         }
-        y
     }
 
     pub fn clear(&mut self) {

@@ -1,9 +1,15 @@
 //! Small linear circuits solved by modified nodal analysis with
 //! trapezoidal companion models (exactly the bilinear transform of the
 //! circuit). The admittance matrix is inverted once whenever a part value
-//! changes (a knob); each sample is then a matrix-vector product.
+//! changes (a knob), and boiled down to what the capacitors and coils
+//! remember: each sample is then a 4×4 matrix-vector product, whatever the
+//! number of nodes.
 
+use super::TICK;
+
+/// Nodes and memories (capacitors, coils) a circuit can have.
 pub const MAXN: usize = 8;
+const MEM: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -18,8 +24,6 @@ struct Elem {
     a: usize, // node index + 1 (0 = ground)
     b: usize,
     value: f64,
-    g: f64,
-    hist: f64, // J (capacitor) or H (inductor)
 }
 
 /// A linear network driven by one voltage source through a series
@@ -31,30 +35,29 @@ pub struct Net {
     inp: usize,
     g_in: f64,
     out: usize,
-    inv: [[f64; MAXN]; MAXN],
-    v: [f64; MAXN],
     t: f64,
-    /// Indices of the reactive elements (the only ones with history).
-    react: [usize; 16],
-    nr: usize,
+    /// What each capacitor and coil remembers: the current source of its
+    /// companion model.
+    h: [f64; MEM],
+    /// h' = Σ a[q]·h[q] + b·u, out = c·h + d·u (`a` by columns).
+    a: [[f64; MEM]; MEM],
+    b: [f64; MEM],
+    c: [f64; MEM],
+    d: f64,
 }
 
 impl Net {
     /// `n` internal nodes (1-based in the element list), source resistor
     /// `r_src` into node `inp`, output at node `out`.
     pub fn new(n: usize, inp: usize, r_src: f64, out: usize, fs: f64) -> Self {
-        let e = Elem { kind: Kind::R, a: 0, b: 0, value: 1.0, g: 0.0, hist: 0.0 };
-        Self { n, elems: [e; 16], ne: 0, inp, g_in: 1.0 / r_src, out, inv: [[0.0; MAXN]; MAXN], v: [0.0; MAXN], t: 1.0 / fs, react: [0; 16], nr: 0 }
+        let e = Elem { kind: Kind::R, a: 0, b: 0, value: 1.0 };
+        Self { n, elems: [e; 16], ne: 0, inp, g_in: 1.0 / r_src, out, t: 1.0 / fs, h: [0.0; MEM], a: [[0.0; MEM]; MEM], b: [0.0; MEM], c: [0.0; MEM], d: 0.0 }
     }
 
     fn push(&mut self, kind: Kind, a: usize, b: usize, value: f64) -> usize {
         let i = self.ne;
-        self.elems[i] = Elem { kind, a, b, value, g: 0.0, hist: 0.0 };
+        self.elems[i] = Elem { kind, a, b, value };
         self.ne += 1;
-        if !matches!(kind, Kind::R) {
-            self.react[self.nr] = i;
-            self.nr += 1;
-        }
         i
     }
     pub fn r(&mut self, a: usize, b: usize, ohms: f64) -> usize {
@@ -75,19 +78,19 @@ impl Net {
         self.g_in = 1.0 / r_src;
     }
 
-    /// Recompute conductances and the inverse admittance matrix. History
-    /// currents are kept (a turned knob does not click).
+    /// Work out the per-sample form again. What the parts remember is kept
+    /// (a turned knob does not click).
     pub fn build(&mut self) {
         let n = self.n;
         let mut m = [[0.0f64; MAXN]; MAXN];
         m[self.inp - 1][self.inp - 1] += self.g_in;
-        for e in self.elems[..self.ne].iter_mut() {
-            e.g = match e.kind {
-                Kind::R => 1.0 / e.value.max(1e-3),
-                Kind::C => 2.0 * e.value / self.t,
-                Kind::L => self.t / (2.0 * e.value),
-            };
-            let (a, b, g) = (e.a, e.b, e.g);
+        let g = |e: &Elem| match e.kind {
+            Kind::R => 1.0 / e.value.max(1e-3),
+            Kind::C => 2.0 * e.value / self.t,
+            Kind::L => self.t / (2.0 * e.value),
+        };
+        for e in &self.elems[..self.ne] {
+            let (a, b, g) = (e.a, e.b, g(e));
             if a > 0 {
                 m[a - 1][a - 1] += g;
             }
@@ -131,64 +134,66 @@ impl Net {
                 }
             }
         }
-        self.inv = inv;
+        // Volts at node i for one ampere into node j (ground is node 0).
+        let z = |i: usize, j: usize| if i == 0 || j == 0 { 0.0 } else { inv[i - 1][j - 1] };
+        // A capacitor pushes its memory out of `a`, a coil pulls it; both
+        // see twice the current of their conductance come back.
+        let mut mem = self.elems[..self.ne].iter().filter(|e| !matches!(e.kind, Kind::R)).map(|e| {
+            let s = if matches!(e.kind, Kind::C) { 1.0 } else { -1.0 };
+            (e.a, e.b, g(e), s)
+        });
+        let mem: [Option<(usize, usize, f64, f64)>; MEM] = std::array::from_fn(|_| mem.next());
+        (self.a, self.b, self.c) = ([[0.0; MEM]; MEM], [0.0; MEM], [0.0; MEM]);
+        for (q, eq) in mem.iter().enumerate() {
+            let Some((aq, bq, _, sq)) = *eq else { continue };
+            for (r, er) in mem.iter().enumerate() {
+                let Some((ar, br, gr, sr)) = *er else { continue };
+                let across = z(ar, aq) - z(ar, bq) - z(br, aq) + z(br, bq);
+                self.a[q][r] = 2.0 * gr * sq * across - if q == r { sr } else { 0.0 };
+            }
+            self.c[q] = sq * (z(self.out, aq) - z(self.out, bq));
+        }
+        for (r, er) in mem.iter().enumerate() {
+            let Some((ar, br, gr, _)) = *er else { continue };
+            self.b[r] = 2.0 * gr * self.g_in * (z(ar, self.inp) - z(br, self.inp));
+        }
+        self.d = self.g_in * z(self.out, self.inp);
     }
 
     pub fn clear(&mut self) {
-        self.v = [0.0; MAXN];
-        for e in self.elems[..self.ne].iter_mut() {
-            e.hist = 0.0;
+        self.h = [0.0; MEM];
+    }
+
+    /// Nothing left in the parts worth hearing (volts across the coil's
+    /// load would be below a picovolt).
+    pub fn is_still(&self) -> bool {
+        self.h.iter().zip(&self.c).all(|(h, c)| (h * c).abs() < 1e-12)
+    }
+
+    /// Source volts in, volts at the output node out.
+    #[inline]
+    pub fn block(&mut self, x: &mut [f32; TICK]) {
+        for x in x {
+            *x = self.run(f64::from(*x)) as f32;
         }
     }
 
-    /// One sample: source voltage in, output node voltage out.
-    #[inline]
-    pub fn run(&mut self, vin: f64) -> f64 {
-        let n = self.n;
-        let mut rhs = [0.0f64; MAXN];
-        rhs[self.inp - 1] += vin * self.g_in;
-        for &ri in &self.react[..self.nr] {
-            let e = &self.elems[ri];
-            let j = match e.kind {
-                Kind::R => continue,
-                Kind::C => e.hist,  // current source into a
-                Kind::L => -e.hist, // H flows a → b
-            };
-            if e.a > 0 {
-                rhs[e.a - 1] += j;
-            }
-            if e.b > 0 {
-                rhs[e.b - 1] -= j;
+    #[inline(always)]
+    fn run(&mut self, u: f64) -> f64 {
+        let h = self.h;
+        let mut y = self.d * u;
+        let mut next = [0.0f64; MEM];
+        for r in 0..MEM {
+            next[r] = self.b[r] * u;
+        }
+        for q in 0..MEM {
+            y += self.c[q] * h[q];
+            for r in 0..MEM {
+                next[r] += self.a[q][r] * h[q];
             }
         }
-        let mut v = [0.0f64; MAXN];
-        for i in 0..n {
-            let row = &self.inv[i];
-            let mut s = 0.0;
-            for k in 0..n {
-                s += row[k] * rhs[k];
-            }
-            v[i] = s;
-        }
-        for &ri in &self.react[..self.nr] {
-            let e = &mut self.elems[ri];
-            let va = if e.a > 0 { v[e.a - 1] } else { 0.0 };
-            let vb = if e.b > 0 { v[e.b - 1] } else { 0.0 };
-            let vd = va - vb;
-            match e.kind {
-                Kind::R => {}
-                Kind::C => {
-                    let i = e.g * vd - e.hist;
-                    e.hist = e.g * vd + i;
-                }
-                Kind::L => {
-                    let i = e.g * vd + e.hist;
-                    e.hist = i + e.g * vd;
-                }
-            }
-        }
-        self.v = v;
-        v[self.out - 1]
+        self.h = next;
+        y
     }
 }
 

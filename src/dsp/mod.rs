@@ -7,31 +7,65 @@
 //! volume pedal → valve amplifier, loudspeaker, spring reverb.
 
 pub mod bar;
+#[cfg(test)]
+mod bench;
 pub mod body;
 pub mod cab;
 pub mod combo;
 pub mod echo;
 pub mod engine;
 pub mod mna;
+pub mod pack;
 pub mod pickup;
 pub mod player;
 pub mod resample;
 pub mod reverb;
 pub mod room;
+pub mod simd;
 pub mod stage_amp;
 pub mod string;
 pub mod strings;
 pub mod triode;
 
+use simd::F4;
+
 /// Strings on the instrument (six-string tunings leave two unused).
 pub const NS: usize = 8;
 
-/// Internal samples per control tick (bar position, damping, glides).
+/// Internal samples per control tick (bar position, damping, glides). Every
+/// stage works on blocks of this length.
 pub const TICK: usize = 16;
+
+/// Host samples the stages after the amplifier take at a time: a tick is one
+/// or two of these, depending on the host's rate.
+pub const HOP: usize = 8;
 
 #[inline]
 pub fn midi_hz(note: f64, a4: f64) -> f64 {
     a4 * 2f64.powf((note - 69.0) / 12.0)
+}
+
+/// The larger and the smaller of two: one instruction, where `f32::max` and
+/// `min` spend half a dozen on what to do with a NaN (here the second value
+/// wins).
+#[inline(always)]
+pub fn larger(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+#[inline(always)]
+pub fn smaller(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+/// e^(−x) for x ≥ 0, to better than 1e-13. Most of the losses it is asked
+/// about are small, and a few terms of the series are enough.
+#[inline]
+pub fn exp_neg(x: f64) -> f64 {
+    if x < 0.02 {
+        1.0 - x * (1.0 - x * (1.0 / 2.0) * (1.0 - x * (1.0 / 3.0) * (1.0 - x * (1.0 / 4.0) * (1.0 - x * (1.0 / 5.0) * (1.0 - x * (1.0 / 6.0))))))
+    } else {
+        (-x).exp()
+    }
 }
 
 /// Small deterministic PRNG (xorshift32) with a cheap Gaussian.
@@ -73,6 +107,37 @@ impl Rng {
     }
 }
 
+/// A slow sine as four turning vectors, a sample apart.
+#[derive(Clone, Copy)]
+pub struct Phasor {
+    x: F4,
+    y: F4,
+    /// Four samples' turn: cosine and sine.
+    turn: (F4, F4),
+}
+
+impl Phasor {
+    pub fn new(hz: f64, fs: f64) -> Self {
+        let w = std::f64::consts::TAU * hz / fs;
+        let at = |f: fn(f64) -> f64| F4::new(std::array::from_fn(|i| f(w * (i + 1) as f64) as f32));
+        Self { x: at(f64::cos), y: at(f64::sin), turn: (F4::splat((4.0 * w).cos() as f32), F4::splat((4.0 * w).sin() as f32)) }
+    }
+    /// The next tick of it.
+    #[inline(always)]
+    pub fn block(&mut self) -> [f32; TICK] {
+        let mut out = [0.0f32; TICK];
+        let (c, s) = self.turn;
+        for out in out.chunks_exact_mut(4) {
+            out.copy_from_slice(&self.y.array());
+            (self.x, self.y) = (self.x * c - self.y * s, self.x * s + self.y * c);
+        }
+        // Rounding would let the length drift; this pulls it back to one.
+        let m = F4::splat(1.5) - F4::splat(0.5) * (self.x * self.x + self.y * self.y);
+        (self.x, self.y) = (self.x * m, self.y * m);
+        out
+    }
+}
+
 /// One-pole smoother that lands exactly on its target.
 #[derive(Clone, Copy)]
 pub struct Smooth {
@@ -98,32 +163,59 @@ impl Smooth {
     }
 }
 
+/// y[n] = u[n] + a·y[n−1], worked out four samples at a time from the last
+/// output and the inputs alone. One after another, each sample would have to
+/// wait for the arithmetic of the one before.
+#[derive(Clone, Copy)]
+pub struct Recur {
+    /// What the last output and the first three inputs put into the next
+    /// four outputs.
+    c: [F4; 4],
+}
+
+impl Recur {
+    pub fn new(a: f64) -> Self {
+        let p = [1.0, a, a * a, a * a * a, a * a * a * a].map(|v| v as f32);
+        Self { c: [F4::new([p[1], p[2], p[3], p[4]]), F4::new([1.0, p[1], p[2], p[3]]), F4::new([0.0, 1.0, p[1], p[2]]), F4::new([0.0, 0.0, 1.0, p[1]])] }
+    }
+    /// `u` in, y out, in place; `y` is the last output. `N` is a multiple of
+    /// four.
+    #[inline(always)]
+    pub fn run<const N: usize>(&self, y: &mut f32, u: &mut [f32; N]) {
+        const { assert!(N % 4 == 0) };
+        for u in u.chunks_exact_mut(4) {
+            let new = self.c[1] * F4::splat(u[0]) + self.c[2] * F4::splat(u[1]) + (self.c[3] * F4::splat(u[2]) + F4::new([0.0, 0.0, 0.0, u[3]]));
+            let out = (new + self.c[0] * F4::splat(*y)).array();
+            u.copy_from_slice(&out);
+            *y = out[3];
+        }
+    }
+}
+
 /// First-order high-pass (bilinear).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct HighPass {
     b: f32,
-    a: f32,
+    a: Recur,
     x1: f32,
     y1: f32,
 }
 
 impl HighPass {
     pub fn new(fc: f64, fs: f64) -> Self {
-        let mut h = Self::default();
-        h.set(fc, fs);
-        h
-    }
-    pub fn set(&mut self, fc: f64, fs: f64) {
         let k = (std::f64::consts::PI * fc / fs).tan();
-        self.b = (1.0 / (1.0 + k)) as f32;
-        self.a = ((1.0 - k) / (1.0 + k)) as f32;
+        Self { b: (1.0 / (1.0 + k)) as f32, a: Recur::new((1.0 - k) / (1.0 + k)), x1: 0.0, y1: 0.0 }
     }
-    #[inline]
-    pub fn run(&mut self, x: f32) -> f32 {
-        let y = self.b * (x - self.x1) + self.a * self.y1;
-        self.x1 = x;
-        self.y1 = y;
-        y
+    #[inline(always)]
+    pub fn block<const N: usize>(&mut self, x: &mut [f32; N]) {
+        let mut last = self.x1;
+        for x in x.iter_mut() {
+            let now = *x;
+            *x = self.b * (now - last);
+            last = now;
+        }
+        self.x1 = last;
+        self.a.run(&mut self.y1, x);
     }
     pub fn clear(&mut self) {
         self.x1 = 0.0;
@@ -132,31 +224,29 @@ impl HighPass {
 }
 
 /// First-order low-pass (bilinear).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct LowPass {
     b: f32,
-    a: f32,
+    a: Recur,
     x1: f32,
     y1: f32,
 }
 
 impl LowPass {
     pub fn new(fc: f64, fs: f64) -> Self {
-        let mut h = Self::default();
-        h.set(fc, fs);
-        h
-    }
-    pub fn set(&mut self, fc: f64, fs: f64) {
         let k = (std::f64::consts::PI * fc.min(0.49 * fs) / fs).tan();
-        self.b = (k / (1.0 + k)) as f32;
-        self.a = ((1.0 - k) / (1.0 + k)) as f32;
+        Self { b: (k / (1.0 + k)) as f32, a: Recur::new((1.0 - k) / (1.0 + k)), x1: 0.0, y1: 0.0 }
     }
-    #[inline]
-    pub fn run(&mut self, x: f32) -> f32 {
-        let y = self.b * (x + self.x1) + self.a * self.y1;
-        self.x1 = x;
-        self.y1 = y;
-        y
+    #[inline(always)]
+    pub fn block<const N: usize>(&mut self, x: &mut [f32; N]) {
+        let mut last = self.x1;
+        for x in x.iter_mut() {
+            let now = *x;
+            *x = self.b * (now + last);
+            last = now;
+        }
+        self.x1 = last;
+        self.a.run(&mut self.y1, x);
     }
     pub fn clear(&mut self) {
         self.x1 = 0.0;
@@ -164,16 +254,18 @@ impl LowPass {
     }
 }
 
-/// RBJ biquad (transposed direct form II).
+/// RBJ biquad (transposed direct form II). In double precision: at these low
+/// frequencies and high rates, single leaves a rumble of rounding errors
+/// 60–85 dB under the music, and a scalar costs the same either way.
 #[derive(Clone, Copy, Default)]
 pub struct Biquad {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -215,14 +307,14 @@ impl Biquad {
                 )
             }
         };
-        self.b0 = (b0 / a0) as f32;
-        self.b1 = (b1 / a0) as f32;
-        self.b2 = (b2 / a0) as f32;
-        self.a1 = (a1 / a0) as f32;
-        self.a2 = (a2 / a0) as f32;
+        self.b0 = b0 / a0;
+        self.b1 = b1 / a0;
+        self.b2 = b2 / a0;
+        self.a1 = a1 / a0;
+        self.a2 = a2 / a0;
     }
-    #[inline]
-    pub fn run(&mut self, x: f32) -> f32 {
+    #[inline(always)]
+    pub fn run(&mut self, x: f64) -> f64 {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -237,7 +329,7 @@ impl Biquad {
 /// tanh, rational approximation (smooth, monotone, |err| < 2.5 %).
 #[inline]
 pub fn tanh_fast(x: f32) -> f32 {
-    let x = x.clamp(-3.0, 3.0);
+    let x = smaller(larger(x, -3.0), 3.0);
     let x2 = x * x;
     x * (27.0 + x2) / (27.0 + 9.0 * x2)
 }

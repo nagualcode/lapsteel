@@ -1,6 +1,6 @@
-//! Standalone application entry point for Lapsteel.
+//! Standalone application entry point for Kauaitar.
 
-use lapsteel::Plugin;
+use kauaitar::Plugin;
 
 fn main() {
     truce_standalone::run::<Plugin>();

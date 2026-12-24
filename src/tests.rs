@@ -1,7 +1,7 @@
 use super::*;
 use crate::dsp::engine::{AmpMode, Engine};
 use crate::dsp::player::Overlap;
-use crate::params::LapsteelParamsParamId as P;
+use crate::params::KauaitarParamsParamId as P;
 use crate::params::controls_from_preset;
 use std::time::Duration;
 use truce_test::{InputSource, assert_no_audio_alloc, assertions, driver};
@@ -16,7 +16,7 @@ fn db(x: f32) -> f32 {
 
 /// A guitar with no human in it: straight out of the jack, no vibrato.
 fn plain() -> Controls {
-    let mut c = LapsteelParams::new().controls();
+    let mut c = KauaitarParams::new().controls();
     c.amp = AmpMode::Line;
     c.knobs.reverb = 0.0;
     c.room = 0.0;
@@ -90,7 +90,7 @@ fn state_round_trips_and_survives_garbage() {
 /// Every preset key is a parameter, and every parameter a preset key.
 #[test]
 fn preset_keys_match_the_parameters() {
-    let p = LapsteelParams::new();
+    let p = KauaitarParams::new();
     let infos = p.param_infos();
     let lib = crate::presets::library();
     assert_eq!(infos.len(), 41);
@@ -105,7 +105,7 @@ fn preset_keys_match_the_parameters() {
 /// that preset.
 #[test]
 fn a_fresh_instance_is_the_first_preset() {
-    let p = LapsteelParams::new();
+    let p = KauaitarParams::new();
     let first = &crate::presets::library()[0];
     assert_eq!(first.name, "First Light");
     for (k, v) in &first.values {
@@ -387,7 +387,7 @@ fn extreme_settings_stay_finite_and_bounded() {
             .channels(2)
             .duration(Duration::from_millis(3000))
             .script(move |s| {
-                let infos = LapsteelParams::new().param_infos();
+                let infos = KauaitarParams::new().param_infos();
                 for i in &infos {
                     if [P::Amp, P::Build, P::Tuning, P::Overlap, P::Chime, P::Mpe].iter().all(|q| u32::from(*q) != i.id) {
                         s.set_param(i.id, i.range.denormalize(if hi { 1.0 } else { 0.0 }));
@@ -449,7 +449,7 @@ fn every_preset_parses_sounds_and_stays_bounded() {
 /// The output does not depend on how the host slices time.
 #[test]
 fn block_size_does_not_matter() {
-    let c = LapsteelParams::new().controls();
+    let c = KauaitarParams::new().controls();
     let fs = 48_000.0;
     let run = |sizes: &[usize]| {
         let mut e = Engine::new(fs, SERIAL);
@@ -477,7 +477,7 @@ fn block_size_does_not_matter() {
 #[test]
 fn a_silent_guitar_sleeps_and_wakes_on_a_key() {
     let fs = 48_000.0;
-    let mut c = LapsteelParams::new().controls();
+    let mut c = KauaitarParams::new().controls();
     c.noise = 0.0;
     let mut e = Engine::new(fs, SERIAL);
     e.note_on(64, 0.7, 0, &c);
@@ -503,7 +503,10 @@ fn harder_picking_is_brighter_and_sharper() {
         let x = render(&mut e, &c, 0.8);
         let x = &x[2_400..];
         let mut hp = crate::dsp::HighPass::new(2500.0, fs);
-        let top: Vec<f32> = x[..12_000].iter().map(|s| hp.run(*s)).collect();
+        let mut top = x[..12_000].to_vec();
+        for t in top.chunks_exact_mut(8) {
+            hp.block::<8>(t.try_into().unwrap());
+        }
         (db(rms(&top)) - db(rms(&x[..12_000])), cents(pitch(x, fs, 220.0), 57.0))
     };
     let (soft, hard) = (run(0.3), run(1.0));
@@ -569,7 +572,7 @@ fn reusing_a_string_does_not_click() {
 }
 
 /// What a player sees after a chord: used by the pictures below.
-fn pose(params: &LapsteelParams, frets: &[(usize, f32, f32)], sustain: bool) {
+fn pose(params: &KauaitarParams, frets: &[(usize, f32, f32)], sustain: bool) {
     let ui = &params.ui;
     let mut held = 0u32;
     for s in 0..NS {
@@ -585,15 +588,15 @@ fn pose(params: &LapsteelParams, frets: &[(usize, f32, f32)], sustain: bool) {
     ui.sustain.store(u32::from(sustain), Ordering::Relaxed);
 }
 
-fn load(params: &LapsteelParams, name: &str) {
+fn load(params: &KauaitarParams, name: &str) {
     let preset = crate::presets::library().iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no preset {name}"));
     for (k, v) in &preset.values {
         params.set_plain(crate::ui::key_id(k).unwrap().into(), *v);
     }
 }
 
-fn shoot(path: &str, params: &Arc<LapsteelParams>, w: u32, h: u32) {
-    let mut editor = Lapsteel::editor(params.clone());
+fn shoot(path: &str, params: &Arc<KauaitarParams>, w: u32, h: u32) {
+    let mut editor = Kauaitar::editor(params.clone());
     editor.set_scale_factor(2.0);
     assert!(editor.set_size(w, h) || (w, h) == (ui::WINDOW_W, ui::WINDOW_H), "{w}x{h} refused");
     let (px, pw, ph) = editor.screenshot(params.clone()).expect("the editor renders headless");
@@ -606,7 +609,7 @@ fn shoot(path: &str, params: &Arc<LapsteelParams>, w: u32, h: u32) {
 #[ignore = "writes PNGs for a visual check"]
 fn screenshots() {
     std::fs::create_dir_all("docs").unwrap();
-    let params = Arc::new(LapsteelParams::new());
+    let params = Arc::new(KauaitarParams::new());
     load(&params, "First Light");
     pose(&params, &[(3, 9.0, 0.30), (4, 9.0, 0.22), (5, 9.0, 0.34), (6, 9.0, 0.16)], false);
     shoot("docs/screenshot.png", &params, ui::WINDOW_W, ui::WINDOW_H);
@@ -621,7 +624,7 @@ fn screenshots() {
 #[ignore = "writes PNGs for a visual check"]
 fn screenshot_sizes() {
     std::fs::create_dir_all("target/sizes").unwrap();
-    let params = Arc::new(LapsteelParams::new());
+    let params = Arc::new(KauaitarParams::new());
     load(&params, "Hotel Terrace");
     pose(&params, &[(3, 9.0, 0.30), (4, 9.0, 0.22), (5, 8.0, 0.34)], false);
     for (name, w, h) in [

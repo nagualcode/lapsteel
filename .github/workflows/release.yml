@@ -49,17 +49,17 @@ jobs:
             os: macos-15
             slug: macOS-arm64
             formats: "--clap --vst3 --au2"
-            standalone_bin: lapsteel-standalone
+            standalone_bin: kauaitar-standalone
           - name: Windows (x86_64)
             os: windows-2022
             slug: Windows-x86_64
             formats: "--clap --vst3"
-            standalone_bin: lapsteel-standalone.exe
+            standalone_bin: kauaitar-standalone.exe
           - name: Linux (x86_64)
             os: ubuntu-22.04
             slug: Linux-x86_64
             formats: "--clap --vst3"
-            standalone_bin: lapsteel-standalone
+            standalone_bin: kauaitar-standalone
 
     steps:
       - uses: actions/checkout@v4
@@ -112,21 +112,21 @@ jobs:
             Windows) curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Windows.zip"; 7z x -y pv.zip > /dev/null; pv=./pluginval.exe ;;
             Linux)   curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Linux.zip"; unzip -oq pv.zip; pv=./pluginval ;;
           esac
-          "$pv" --strictness-level 10 --skip-gui-tests --validate-in-process --validate ../bundles/Lapsteel.vst3
+          "$pv" --strictness-level 10 --skip-gui-tests --validate-in-process --validate ../bundles/Kauaitar.vst3
 
       - name: Validate the Audio Unit
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
-          cp -R target/bundles/Lapsteel.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          cp -R target/bundles/Kauaitar.component "$HOME/Library/Audio/Plug-Ins/Components/"
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 2
-          auval -strict -v aumu LpSt JdSn
+          auval -strict -v aumu KauT JdSn
 
       - name: Build standalone application
         shell: bash
-        run: cargo build --release --locked --no-default-features --features standalone --bin lapsteel-standalone
+        run: cargo build --release --locked --no-default-features --features standalone --bin kauaitar-standalone
 
       - name: Stage release payload
         shell: bash
@@ -136,13 +136,13 @@ jobs:
           STANDALONE_BIN: ${{ matrix.standalone_bin }}
         run: |
           set -euo pipefail
-          stage="dist/Lapsteel-${SLUG}-v${VERSION}"
+          stage="dist/Kauaitar-${SLUG}-v${VERSION}"
           rm -rf dist
           mkdir -p "$stage"
 
           shopt -s nullglob
           found=0
-          for bundle in target/bundles/Lapsteel.vst3 target/bundles/Lapsteel.clap target/bundles/Lapsteel.component; do
+          for bundle in target/bundles/Kauaitar.vst3 target/bundles/Kauaitar.clap target/bundles/Kauaitar.component; do
             if [ -e "$bundle" ]; then
               cp -R "$bundle" "$stage/"
               found=1
@@ -160,7 +160,7 @@ jobs:
           mkdir -p "$stage/docs"
           cp docs/CIRCUIT.md docs/screenshot.png docs/screenshot-koa.png "$stage/docs/"
           mkdir -p "$stage/assets"
-          cp assets/lapsteel-caps-OFL.txt "$stage/assets/"
+          cp assets/kauaitar-caps-OFL.txt "$stage/assets/"
           if [ "${RUNNER_OS}" = "macOS" ]; then
             cp install.sh uninstall.sh "$stage/"
             chmod +x "$stage/install.sh" "$stage/uninstall.sh"
@@ -179,8 +179,8 @@ jobs:
           set -euo pipefail
           # ditto preserves bundle structure, symlinks and extended attributes
           ditto -c -k --sequesterRsrc --keepParent \
-            "dist/Lapsteel-${SLUG}-v${VERSION}" \
-            "dist/Lapsteel-${SLUG}-v${VERSION}.zip"
+            "dist/Kauaitar-${SLUG}-v${VERSION}" \
+            "dist/Kauaitar-${SLUG}-v${VERSION}.zip"
 
       - name: Archive (Linux)
         if: runner.os == 'Linux'
@@ -189,8 +189,8 @@ jobs:
           SLUG: ${{ matrix.slug }}
         run: |
           set -euo pipefail
-          tar -czf "dist/Lapsteel-${SLUG}-v${VERSION}.tar.gz" \
-            -C dist "Lapsteel-${SLUG}-v${VERSION}"
+          tar -czf "dist/Kauaitar-${SLUG}-v${VERSION}.tar.gz" \
+            -C dist "Kauaitar-${SLUG}-v${VERSION}"
 
       - name: Archive (Windows)
         if: runner.os == 'Windows'
@@ -199,13 +199,13 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           SLUG: ${{ matrix.slug }}
         run: |
-          $name = "Lapsteel-$env:SLUG-v$env:VERSION"
+          $name = "Kauaitar-$env:SLUG-v$env:VERSION"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lapsteel-${{ matrix.slug }}
+          name: Kauaitar-${{ matrix.slug }}
           path: |
             dist/*.zip
             dist/*.tar.gz
@@ -228,7 +228,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version.outputs.version }}
-          name: Lapsteel v${{ needs.version.outputs.version }}
+          name: Kauaitar v${{ needs.version.outputs.version }}
           draft: false
           generate_release_notes: true
           files: |

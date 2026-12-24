@@ -18,17 +18,20 @@
 //! F/2Z both ways. What goes outwards is written into the loop where that
 //! point is; what goes to the bridge waits in a small queue for its travel
 //! time.
+//!
+//! This file holds the state of a string and what happens to it at control
+//! rate, plus the things that touch it one at a time (pick, palm, bar noise,
+//! the length behind the bar). The loop itself, which runs every sample, is
+//! in `pack.rs`, where several strings go through it side by side.
 
-use super::Rng;
 use super::pickup::Sense;
 use super::strings::{SHELF_HZ, StringSpec};
+use super::{Rng, TICK, exp_neg};
 
-const N: usize = 4096;
-const MASK: usize = N - 1;
-const QN: usize = 2048;
-const QMASK: usize = QN - 1;
 /// All-pass sections for the string's stiffness.
-const AP: usize = 4;
+pub(super) const AP: usize = 4;
+/// Cells of the loop repeated past its end: the longest run read in one piece.
+pub(super) const PAD: usize = 6;
 /// The all-pass match is exact at low frequency and falls short above; a
 /// little excess centres the error over the range that is heard.
 const STIFF_TRIM: f64 = 1.12;
@@ -72,7 +75,7 @@ pub struct Stroke {
 }
 
 #[derive(Clone, Copy)]
-struct Pick {
+pub(super) struct Pick {
     left: u32,
     age: u32,
     pull: u32,
@@ -91,54 +94,64 @@ struct Pick {
 
 pub struct SteelString {
     pub spec: StringSpec,
-    fs: f32,
-    buf: Box<[[f32; 2]; N]>,
-    w: usize,
-    queue: Box<[[f32; 2]; QN]>,
-    qi: usize,
+    pub(super) fs: f32,
+    /// The loop: a ring of `mask + 1` cells (vertical, lateral velocity),
+    /// the first `PAD` of them repeated at the end.
+    pub(super) buf: Box<[[f32; 2]]>,
+    pub(super) mask: usize,
+    pub(super) w: usize,
+    /// On its way to the bridge: a ring half as long.
+    pub(super) queue: Box<[[f32; 2]]>,
+    pub(super) qi: usize,
     /// Round trip in the buffer (samples) and its ramp per sample.
-    d: f32,
-    dd: f32,
+    pub(super) d: f32,
+    pub(super) dd: f32,
     d_to: f32,
     /// Whole period, samples.
-    period: f32,
+    pub(super) period: f32,
     f0: f64,
     /// The string changed: work the loop out again.
     stale: bool,
-    ap_a: f32,
-    ap: [[f32; 2]; AP],
-    sh_b0: [f32; 3],
-    sh_b1: [f32; 3],
-    sh_a1: [f32; 3],
-    sh: [[f32; 2]; 3],
+    /// Spread of the all-passes (root of D³ − D = q), kept as the next guess.
+    spread: f64,
+    pub(super) ap_a: f32,
+    pub(super) ap: [[f32; 2]; AP],
+    pub(super) sh_b0: [f32; 3],
+    pub(super) sh_b1: [f32; 3],
+    pub(super) sh_a1: [f32; 3],
+    pub(super) sh: [[f32; 2]; 3],
     sh_k: [f64; 3],
-    g: [f32; 2],
-    dg: [f32; 2],
+    pub(super) g: [f32; 2],
+    pub(super) dg: [f32; 2],
     // Palm: a one-pole low-pass faded in, on top of the loss.
-    mute_p: f32,
-    mute_z: [f32; 2],
+    pub(super) mute_p: f32,
+    pub(super) mute_z: [f32; 2],
     // Pickup: a fixed comb (twice the way to the bridge) and the aperture.
-    tap_i: usize,
-    tap_h: [f32; 4],
-    ap_c: f32,
-    ap_z: [[f32; 2]; 2],
+    pub(super) tap_i: usize,
+    pub(super) tap_h: [f32; 4],
+    pub(super) ap_c: f32,
+    pub(super) ap_z: [[f32; 2]; 2],
     /// Displacement over the pickup, m.
-    disp: [f32; 2],
-    leak: f32,
-    flux0: f32,
-    sense: Sense,
-    pick: Option<Pick>,
+    pub(super) disp: [f32; 2],
+    pub(super) leak: f32,
+    pub(super) flux0: f32,
+    pub(super) sense: Sense,
+    pub(super) pick: Option<Pick>,
     // Chime: a damper in the middle of the string.
-    palm_left: u32,
+    pub(super) palm_left: u32,
     palm_len: u32,
     palm_k: usize,
     // Tension rise from the stretch of a hard pluck: mean v² of the wave.
-    v2: f32,
+    pub(super) v2: f32,
     // Behind the bar.
-    back: Box<[f32; 2048]>,
+    back: Box<[f32]>,
     bw: usize,
     back_lp: f32,
     ghost: f32,
+    /// Samples from bar to bridge, and round the length behind the bar
+    /// (0: too short to matter).
+    pub(super) half: usize,
+    back_len: usize,
     // The bar over the windings.
     ridge_ph: f32,
     ridge_a: f32,
@@ -152,41 +165,26 @@ pub struct SteelString {
     rng_pick: Rng,
     /// What was sounding when the string was stopped dead (flux rate, force):
     /// it fades instead of being cut.
-    last: [f32; 2],
+    pub(super) last: [f32; 2],
     tail: [f32; 2],
     fade: f32,
     /// Peak displacement seen by the pickup during the last tick, m.
     pub level: f32,
     pub active: bool,
     quiet: u32,
+    /// Nothing has been written to the rings since they were emptied.
+    clean: bool,
 }
 
-/// Where the sound comes out.
+/// Where the sound comes out: one tick of it.
 pub struct Outs<'a> {
     /// Sum of the strings' relative flux changes (derivative taken: V before
     /// scaling).
-    pub emf: &'a mut [f32],
+    pub emf: &'a mut [f32; TICK],
     /// Force on the bridge, N.
-    pub force: &'a mut [f32],
+    pub force: &'a mut [f32; TICK],
     /// Bar noise for the air (acoustic body only).
-    pub air: &'a mut [f32],
-}
-
-/// Sixth-order Lagrange weights for a delay `f` ∈ [0, 1) past the third tap.
-#[inline]
-fn lagrange6(f: f32) -> [f32; 6] {
-    let (a, b, c, d, e, g) = (f + 2.0, f + 1.0, f, f - 1.0, f - 2.0, f - 3.0);
-    let ab = a * b;
-    let cd = c * d;
-    let eg = e * g;
-    [
-        -b * cd * eg * (1.0 / 120.0),
-        a * cd * eg * (1.0 / 24.0),
-        -ab * d * eg * (1.0 / 12.0),
-        ab * c * eg * (1.0 / 12.0),
-        -ab * cd * g * (1.0 / 24.0),
-        ab * cd * e * (1.0 / 120.0),
-    ]
+    pub air: &'a mut [f32; TICK],
 }
 
 #[inline]
@@ -201,21 +199,48 @@ fn leak(ghost: f32) -> f32 {
     0.10 * ghost * ghost
 }
 
-/// Real root ≥ 1 of D³ − D = q.
-fn cubic(q: f64) -> f64 {
-    let k = 1.5 * 3f64.sqrt() * q;
-    let s = 2.0 / 3f64.sqrt();
-    if k >= 1.0 { s * (k.acosh() / 3.0).cosh() } else { s * (k.acos() / 3.0).cos() }
+/// Real root ≥ 1 of D³ − D = q, from a guess near it (Newton; the bar moves
+/// little from one tick to the next, and two or three steps are enough).
+fn cubic(q: f64, guess: f64) -> f64 {
+    // From above the root the steps never overshoot.
+    let mut d = guess.max(1.0);
+    for _ in 0..40 {
+        let e = (d * (d * d - 1.0) - q) / (3.0 * d * d - 1.0);
+        d -= e;
+        if e.abs() < 1e-13 * d {
+            break;
+        }
+    }
+    d.max(1.0)
+}
+
+/// A short run out of a ring.
+#[inline(always)]
+fn fetch<T, const N: usize>(ring: &[T], from: usize, get: impl Fn(&T) -> f32) -> [f32; N] {
+    let mask = ring.len() - 1;
+    let k = from & mask;
+    match ring.get(k..k + N) {
+        Some(run) => std::array::from_fn(|i| get(&run[i])),
+        None => std::array::from_fn(|i| get(&ring[(k + i) & mask])),
+    }
+}
+
+/// Cells of the loop at a sample rate: a power of two that holds the lowest
+/// note anybody will ask for (24 Hz).
+fn cells(fs: f64) -> usize {
+    if fs > 100_000.0 { 8192 } else { 4096 }
 }
 
 impl SteelString {
     pub fn new(spec: StringSpec, fs: f64, seed: u32) -> Self {
+        let n = cells(fs);
         let mut s = Self {
             spec,
             fs: fs as f32,
-            buf: vec![[0.0; 2]; N].into_boxed_slice().try_into().expect("size"),
+            buf: vec![[0.0; 2]; n + PAD].into_boxed_slice(),
+            mask: n - 1,
             w: 0,
-            queue: vec![[0.0; 2]; QN].into_boxed_slice().try_into().expect("size"),
+            queue: vec![[0.0; 2]; n / 2].into_boxed_slice(),
             qi: 0,
             d: 200.0,
             dd: 0.0,
@@ -223,6 +248,7 @@ impl SteelString {
             period: 218.0,
             f0: 0.0,
             stale: true,
+            spread: 1.0,
             ap_a: 0.0,
             ap: [[0.0; 2]; AP],
             sh_b0: [1.0; 3],
@@ -247,10 +273,12 @@ impl SteelString {
             palm_len: 1,
             palm_k: 100,
             v2: 0.0,
-            back: vec![0.0; 2048].into_boxed_slice().try_into().expect("size"),
+            back: vec![0.0; n / 2].into_boxed_slice(),
             bw: 0,
             back_lp: 0.0,
             ghost: 0.0,
+            half: 100,
+            back_len: 0,
             ridge_ph: 0.0,
             ridge_a: 0.0,
             ridge_b: 0.0,
@@ -265,6 +293,7 @@ impl SteelString {
             level: 0.0,
             active: false,
             quiet: 0,
+            clean: true,
         };
         for k in 0..3 {
             s.sh_a1[k] = ((s.sh_k[k] - 1.0) / (s.sh_k[k] + 1.0)) as f32;
@@ -302,9 +331,12 @@ impl SteelString {
     pub fn clear(&mut self) {
         self.last = [0.0; 2];
         self.tail = [0.0; 2];
-        self.buf.fill([0.0; 2]);
-        self.queue.fill([0.0; 2]);
-        self.back.fill(0.0);
+        if !self.clean {
+            self.buf.fill([0.0; 2]);
+            self.queue.fill([0.0; 2]);
+            self.back.fill(0.0);
+            self.clean = true;
+        }
         self.ap = [[0.0; 2]; AP];
         self.sh = [[0.0; 2]; 3];
         self.mute_z = [0.0; 2];
@@ -352,13 +384,15 @@ impl SteelString {
             self.palm_left = 0;
         }
         self.active = true;
+        self.clean = false;
         self.quiet = 0;
     }
 
-    /// Control-rate update; `n` samples until the next one.
-    pub fn tick(&mut self, t: &Touch, n: usize) {
+    /// Control-rate update, once per `TICK` samples.
+    pub fn tick(&mut self, t: &Touch) {
+        let n = TICK as f32;
         let fs = f64::from(self.fs);
-        let s = self.spec;
+        let s = &self.spec;
         // Stretching a string raises its tension: Δf/f = ½ (EA/T) ε, with ε
         // half the mean squared slope, i.e. that of one of the two waves.
         // The tension evens out over the whole string: the length behind
@@ -366,54 +400,74 @@ impl SteelString {
         let slope = f64::from(self.v2) / (s.c * s.c);
         let share = s.scale / (s.scale + 0.10) * (s.f_open / t.f0).min(1.0);
         let stretch = (0.5 * share * s.ea_over_t * slope).min(0.035);
-        let f0 = (t.f0 * (1.0 + stretch)).clamp((fs / 4000.0).max(20.0), 0.12 * fs);
+        let lowest = (fs / (self.mask + 1 - 96) as f64).max(20.0);
+        let f0 = (t.f0 * (1.0 + stretch)).clamp(lowest, 0.12 * fs);
         self.ghost = t.ghost;
         if self.stale || self.f0 == 0.0 || (f0 / self.f0 - 1.0).abs() > 1e-7 {
             let first = self.f0 == 0.0;
             self.stale = false;
             self.f0 = f0;
-            let p = fs / f0;
-            let w0 = std::f64::consts::TAU / p;
-            let b = s.b_open * (f0 / s.f_open).powi(2);
-            let q = STIFF_TRIM * 12.0 * b * p.powi(3) / (8.0 * std::f64::consts::PI.powi(2) * AP as f64);
-            let dc = cubic(q).max(1.0);
-            self.ap_a = ((1.0 - dc) / (1.0 + dc)) as f32;
-            let half = (0.5 * w0).tan();
-            let mut lag = AP as f64 * 2.0 * (dc * half).atan() / w0;
-            for k in 0..3 {
-                let hf = (-s.loss[k + 1] / f0).exp();
-                let kk = self.sh_k[k];
-                self.sh_b0[k] = ((kk + hf) / (kk + 1.0)) as f32;
-                self.sh_b1[k] = ((kk - hf) / (kk + 1.0)) as f32;
-                let r = half / kk;
-                lag += (r.atan() - (hf * r).atan()) / w0;
-            }
-            self.period = p as f32;
-            self.d_to = ((p - lag) as f32).clamp(4.0, (N - 8) as f32);
-            if first {
-                self.d = self.d_to;
-            }
+            self.retune(first);
         }
         // No bar moves faster than half the speed of the wave.
         let way = self.d_to - self.d;
-        self.dd = if way.abs() < 1e-4 { 0.0 } else { (way / n as f32).clamp(-0.5, 0.5) };
+        self.dd = if way.abs() < 1e-4 { 0.0 } else { (way / n).clamp(-0.5, 0.5) };
         // Loss common to all partials.
-        let base = s.loss[0] / self.f0 + s.end_loss + f64::from(t.bar_loss) + 0.5 * f64::from(leak(self.ghost)).powi(2);
+        let base = self.spec.loss[0] / self.f0 + self.spec.end_loss + f64::from(t.bar_loss) + 0.5 * f64::from(leak(self.ghost)).powi(2);
         let palm = if t.mute > 0.0 { f64::from(t.mute) * 6.9 / (f64::from(t.mute_t60) * self.f0) } else { 0.0 };
-        let g = [(-(base + palm)).exp() as f32, (-(1.9 * base + palm)).exp() as f32];
-        self.dg = [(g[0] - self.g[0]) / n as f32, (g[1] - self.g[1]) / n as f32];
+        let g = [exp_neg(base + palm) as f32, exp_neg(1.9 * base + palm) as f32];
+        self.dg = [(g[0] - self.g[0]) / n, (g[1] - self.g[1]) / n];
         // Skin on the string also eats the top.
         self.mute_p = 0.45 * t.mute;
         // The bar's ride over the windings.
         self.ride(t);
         if self.palm_left > 0 {
-            self.palm_k = ((0.25 * self.period) as usize).clamp(3, QN - 8);
+            self.palm_k = ((0.25 * self.period) as usize).clamp(3, self.queue.len() - 8);
         }
         if let Some(pk) = &mut self.pick {
+            let s = &self.spec;
             let reach = 0.46 * s.scale * s.f_open / self.f0;
             let at = f64::from(pk.s.at).min(reach);
-            pk.k = ((at / s.c * fs) as usize).clamp(2, QN - 8);
+            pk.k = ((at / s.c * fs) as usize).clamp(2, self.queue.len() - 8);
         }
+    }
+
+    /// Everything that follows from the pitch: how much of the round trip is
+    /// left to the ring once stiffness and losses have taken their share.
+    fn retune(&mut self, first: bool) {
+        let fs = f64::from(self.fs);
+        let s = &self.spec;
+        let f0 = self.f0;
+        let p = fs / f0;
+        let w0 = std::f64::consts::TAU / p;
+        let b = s.b_open * (f0 / s.f_open).powi(2);
+        let q = STIFF_TRIM * 12.0 * b * p.powi(3) / (8.0 * std::f64::consts::PI.powi(2) * AP as f64);
+        self.spread = cubic(q, self.spread);
+        let dc = self.spread;
+        self.ap_a = ((1.0 - dc) / (1.0 + dc)) as f32;
+        let half = (0.5 * w0).tan();
+        // Phase of the shelves at the fundamental: the angles add up as the
+        // arms of one complex number, and one arctangent reads them all.
+        let (mut re, mut im) = (1.0, 0.0);
+        for k in 0..3 {
+            let hf = exp_neg(s.loss[k + 1] / f0);
+            let kk = self.sh_k[k];
+            self.sh_b0[k] = ((kk + hf) / (kk + 1.0)) as f32;
+            self.sh_b1[k] = ((kk - hf) / (kk + 1.0)) as f32;
+            // atan(r) − atan(hf·r)
+            let r = half / kk;
+            let (x, y) = (1.0 + hf * r * r, (1.0 - hf) * r);
+            (re, im) = (re * x - im * y, re * y + im * x);
+        }
+        let lag = (AP as f64 * 2.0 * (dc * half).atan() + im.atan2(re)) / w0;
+        self.period = p as f32;
+        self.d_to = ((p - lag) as f32).clamp(4.0, (self.mask + 1 - 8) as f32);
+        if first {
+            self.d = self.d_to;
+        }
+        self.half = ((0.5 * self.period) as usize).clamp(3, self.queue.len() - 2);
+        let behind = 2.0 * s.scale * (1.0 - s.f_open / f0) / s.c * fs;
+        self.back_len = if behind > 6.0 { (behind as usize).min(self.back.len() - 8) } else { 0 };
     }
 
     /// Prepare the bar-noise generator for this tick.
@@ -428,149 +482,128 @@ impl SteelString {
         self.ride_amp = t.noise * press * self.spec.ridge as f32 * BAR_NOISE * (v / (v + 0.12));
     }
 
-    /// Run `n` samples, adding into `o`.
-    pub fn run(&mut self, n: usize, o: &mut Outs) {
-        let detune = 0.9e-4 * self.period;
-        let ghost = self.ghost;
-        let tc = leak(ghost);
-        let half = ((0.5 * self.period) as usize).clamp(3, QN - 2);
-        let back_len = {
-            let l = self.spec.scale * (1.0 - self.spec.f_open / self.f0);
-            let p = 2.0 * l / self.spec.c * f64::from(self.fs);
-            if p > 6.0 { (p as usize).min(2040) } else { 0 }
-        };
-        let back_g = 0.90 + 0.085 * ghost;
-        let k_v2 = (1.2 / self.period).min(0.2);
-        // Doppler gain of the moving end.
-        let doppler = 1.0 - self.dd;
-        let moving = self.dd != 0.0;
-        let mut ip = self.d as usize;
-        let mut hv = lagrange6(self.d - ip as f32);
-        let mut hh = lagrange6(self.d - ip as f32 + detune);
-        let z0 = self.spec.z as f32;
-        let dt = 1.0 / self.fs;
-        let mut peak = 0.0f32;
-        let a = self.ap_a;
-        let muted = self.mute_p > 0.0;
-        for i in 0..n {
-            if moving {
-                self.d += self.dd;
-                ip = self.d as usize;
-                let f = self.d - ip as f32;
-                hv = lagrange6(f);
-                hh = lagrange6(f + detune);
-            }
-            // Out to the bar and back.
-            let base = self.w.wrapping_sub(ip).wrapping_add(2);
-            let mut x = [0.0f32; 2];
-            for k in 0..6 {
-                let c = &self.buf[base.wrapping_sub(k) & MASK];
-                x[0] += hv[k] * c[0];
-                x[1] += hh[k] * c[1];
-            }
-            x[0] *= doppler;
-            x[1] *= doppler;
-            // Stiffness.
-            for z in &mut self.ap {
-                for p in 0..2 {
-                    let y = a * x[p] + z[p];
-                    z[p] = x[p] - a * y;
-                    x[p] = y;
+    /// How many samples can be worked out together before anything that
+    /// leaves the bridge would be back, or reach the bar (a power of two).
+    pub(super) fn stride(&self) -> usize {
+        let shortest = self.d.min(self.d + TICK as f32 * self.dd) as usize;
+        let free = self.half.min(shortest.saturating_sub(3)).clamp(1, TICK);
+        1 << free.ilog2()
+    }
+
+    /// What the bar's end sends to the bridge during the next stretch of
+    /// samples: its ride over the windings, and what comes back from the
+    /// length of string behind it. `air` takes what the bar noise radiates
+    /// directly.
+    pub(super) fn bar_end(&mut self, air: &mut [f32]) {
+        match air.len() {
+            16 => self.bar_end_of::<16>(air.try_into().expect("16")),
+            8 => self.bar_end_of::<8>(air.try_into().expect("8")),
+            4 => self.bar_end_of::<4>(air.try_into().expect("4")),
+            2 => self.bar_end_of::<2>(air.try_into().expect("2")),
+            _ => self.bar_end_of::<1>(air.try_into().expect("1")),
+        }
+    }
+
+    fn bar_end_of<const N: usize>(&mut self, air: &mut [f32; N]) {
+        let riding = self.ride_amp > 0.0 && self.ride_inc > 0.0;
+        let tc = leak(self.ghost);
+        let ringing = tc > 0.0 && self.back_len > 0;
+        if !riding && !ringing {
+            return;
+        }
+        // The bar hums over the windings and lifts the string's end.
+        let hum = if riding { self.ridges::<N>() } else { [0.0; N] };
+        for i in 0..N {
+            air[i] += hum[i];
+        }
+        // The length behind the bar. Opposite signs: what crosses is lost on
+        // the other side, so the pair can trade energy but never make any.
+        let mut past = [0.0f32; N];
+        if ringing {
+            let back_g = 0.90 + 0.085 * self.ghost;
+            let k = self.bw & (self.back.len() - 1);
+            let bar: [f32; N] = fetch(&self.buf[..self.mask + 1], self.w.wrapping_sub(self.half), |c| c[0]);
+            if self.back_len >= N {
+                let mut r: [f32; N] = fetch(&self.back, k.wrapping_sub(self.back_len), |c| *c);
+                for r in &mut r {
+                    self.back_lp += 0.55 * (*r - self.back_lp);
+                    *r = self.back_lp;
                 }
-            }
-            // The bar hums over the windings and lifts the string's end.
-            if self.ride_amp > 0.0 && self.ride_inc > 0.0 {
-                let y = self.ridge();
-                let b = (y - self.ride_y) * self.fs;
-                self.ride_y = y;
-                let q = &mut self.queue[(self.qi + half) & QMASK];
-                q[0] -= b;
-                q[1] -= 0.5 * b;
-                o.air[i] += b;
-                if back_len > 0 {
-                    self.back[self.bw & 2047] += b * ghost;
-                }
-            }
-            // The length behind the bar.
-            if tc > 0.0 && back_len > 0 {
-                let r = self.back[self.bw.wrapping_sub(back_len) & 2047];
-                self.back_lp += 0.55 * (r - self.back_lp);
-                let at_bar = self.buf[self.w.wrapping_sub(half) & MASK][0];
-                self.back[(self.bw + 1) & 2047] = 0.0;
-                // Opposite signs: what crosses is lost on the other side, so
-                // the pair can trade energy but never make any.
-                self.back[self.bw & 2047] += back_g * self.back_lp + tc * at_bar;
-                self.queue[(self.qi + half) & QMASK][0] -= tc * self.back_lp;
-                self.bw = self.bw.wrapping_add(1);
-            }
-            // Waves sent to the bridge by the pick, the palm and the bar.
-            let q = std::mem::replace(&mut self.queue[self.qi & QMASK], [0.0; 2]);
-            x[0] += q[0];
-            x[1] += q[1];
-            self.qi = self.qi.wrapping_add(1);
-            let arr = x;
-            // Losses.
-            for k in 0..3 {
-                let (b0, b1, a1) = (self.sh_b0[k], self.sh_b1[k], self.sh_a1[k]);
-                let z = &mut self.sh[k];
-                for p in 0..2 {
-                    let y = b0 * x[p] + z[p];
-                    z[p] = b1 * x[p] - a1 * y;
-                    x[p] = y;
-                }
-            }
-            if muted {
-                for p in 0..2 {
-                    self.mute_z[p] = x[p] + self.mute_p * (self.mute_z[p] - x[p]);
-                    x[p] = self.mute_z[p];
+                let out: &mut [f32; N] = (&mut self.back[k..k + N]).try_into().expect("stretch");
+                for i in 0..N {
+                    out[i] = hum[i] * self.ghost + (back_g * r[i] + tc * bar[i]);
+                    past[i] = tc * r[i];
                 }
             } else {
-                self.mute_z = x;
+                // Close to the nut that length is shorter than the stretch,
+                // and what is written now comes back within it.
+                for i in 0..N {
+                    let r = self.back[(k + i).wrapping_sub(self.back_len) & (self.back.len() - 1)];
+                    self.back_lp += 0.55 * (r - self.back_lp);
+                    self.back[k + i] = hum[i] * self.ghost + (back_g * self.back_lp + tc * bar[i]);
+                    past[i] = tc * self.back_lp;
+                }
             }
-            self.g[0] += self.dg[0];
-            self.g[1] += self.dg[1];
-            x[0] *= self.g[0];
-            x[1] *= self.g[1];
-            self.buf[self.w & MASK] = x;
-            self.v2 += k_v2 * (x[0] * x[0] + x[1] * x[1] - self.v2);
-            // Bridge force: −Z (leaving + arriving), vertical.
-            let force = -z0 * (x[0] + arr[0]);
-            o.force[i] += force;
-            // Velocity over the pickup, smoothed by its aperture, then the
-            // displacement the flux depends on.
-            let mut y = [0.0f32; 2];
-            let tb = self.w.wrapping_sub(self.tap_i).wrapping_add(1);
-            for k in 0..4 {
-                let c = &self.buf[tb.wrapping_sub(k) & MASK];
-                y[0] += self.tap_h[k] * c[0];
-                y[1] += self.tap_h[k] * c[1];
-            }
-            let c = self.ap_c;
-            for p in 0..2 {
-                let u = y[p] - arr[p];
-                self.ap_z[0][p] = u + c * (self.ap_z[0][p] - u);
-                self.ap_z[1][p] = self.ap_z[0][p] + c * (self.ap_z[1][p] - self.ap_z[0][p]);
-                self.disp[p] = self.leak * self.disp[p] + dt * self.ap_z[1][p];
-            }
-            peak = peak.max(self.disp[0].abs());
-            let phi = self.sense.flux(self.disp[0], self.disp[1]);
-            let emf = (phi - self.flux0) * self.fs;
-            o.emf[i] += emf;
-            self.flux0 = phi;
-            self.last = [emf, force];
-            // Fingers and picks.
-            if self.pick.is_some() {
-                self.pick_step();
-            }
-            if self.palm_left > 0 {
-                self.palm_step();
-            }
-            self.w = self.w.wrapping_add(1);
+            self.bw = k + N;
         }
+        // Both leave for the bridge.
+        let qmask = self.queue.len() - 1;
+        let k = (self.qi + self.half) & qmask;
+        let send = |q: &mut [f32; 2], i: usize| {
+            q[0] = q[0] - hum[i] - past[i];
+            q[1] -= 0.5 * hum[i];
+        };
+        if let Some(run) = self.queue.get_mut(k..k + N) {
+            let run: &mut [[f32; 2]; N] = run.try_into().expect("stretch");
+            for i in 0..N {
+                send(&mut run[i], i);
+            }
+        } else {
+            for i in 0..N {
+                send(&mut self.queue[(k + i) & qmask], i);
+            }
+        }
+    }
+
+    /// Velocity of the string's end as the bar rides over the windings.
+    fn ridges<const N: usize>(&mut self) -> [f32; N] {
+        let (mut t, mut a, mut b) = ([0.0f32; N], [0.0f32; N], [0.0f32; N]);
+        for i in 0..N {
+            self.ridge_ph += self.ride_inc;
+            if self.ridge_ph >= 1.0 {
+                self.ridge_ph -= 1.0;
+                self.ridge_a = self.ridge_b;
+                self.ridge_b = self.rng.bi();
+            }
+            t[i] = self.ridge_ph;
+            a[i] = self.ridge_a;
+            b[i] = self.ridge_b;
+        }
+        // From crown to crown the bar drops into the groove: a cusp per
+        // winding, no two quite alike. Plain steel only has its grain.
+        let (cusp, grain, rest) = if self.spec.wound { (4.0, 0.7, 0.667) } else { (0.0, 1.0, 0.0) };
+        let mut y = [0.0f32; N];
+        for i in 0..N {
+            let t = t[i];
+            let r = a[i] + (b[i] - a[i]) * t * t * (3.0 - 2.0 * t);
+            y[i] = self.ride_amp * (cusp * t * (1.0 - t) - rest + grain * r);
+        }
+        let mut v = [0.0f32; N];
+        for i in 0..N {
+            v[i] = (y[i] - if i == 0 { self.ride_y } else { y[i - 1] }) * self.fs;
+        }
+        self.ride_y = y[N - 1];
+        v
+    }
+
+    /// After the loop has run a tick: what is left of a string stopped dead,
+    /// and whether this one has died.
+    pub(super) fn settle(&mut self, peak: f32, emf: &mut [f32], force: &mut [f32]) {
+        let n = emf.len();
         if self.tail != [0.0; 2] {
             for i in 0..n {
-                o.emf[i] += self.tail[0];
-                o.force[i] += self.tail[1];
+                emf[i] += self.tail[0];
+                force[i] += self.tail[1];
                 self.tail[0] *= self.fade;
                 self.tail[1] *= self.fade;
             }
@@ -589,24 +622,56 @@ impl SteelString {
         }
     }
 
+    /// Write a cell of the loop, and its copy past the end if it has one.
+    #[inline(always)]
+    pub(super) fn put(&mut self, at: usize, v: [f32; 2]) {
+        let k = at & self.mask;
+        self.buf[k] = v;
+        if k < PAD {
+            self.buf[k + self.mask + 1] = v;
+        }
+    }
+
     /// Velocity under a point `k` samples from the bridge.
     #[inline]
     fn at(&self, k: usize) -> [f32; 2] {
-        let r = self.buf[self.w.wrapping_sub(k) & MASK];
+        let r = self.buf[self.w.wrapping_sub(k) & self.mask];
         let far = (self.period as usize).saturating_sub(k).max(1);
-        let l = self.buf[self.w.wrapping_sub(far) & MASK];
+        let l = self.buf[self.w.wrapping_sub(far) & self.mask];
         [r[0] - l[0], r[1] - l[1]]
     }
 
     /// Send the same wave both ways from a point `k` samples from the bridge.
     #[inline]
     fn push(&mut self, k: usize, s: [f32; 2]) {
-        let c = &mut self.buf[self.w.wrapping_sub(k) & MASK];
-        c[0] += s[0];
-        c[1] += s[1];
-        let q = &mut self.queue[(self.qi + k - 1) & QMASK];
+        let at = self.w.wrapping_sub(k);
+        let c = self.buf[at & self.mask];
+        self.put(at, [c[0] + s[0], c[1] + s[1]]);
+        let qmask = self.queue.len() - 1;
+        let q = &mut self.queue[(self.qi + k - 1) & qmask];
         q[0] -= s[0];
         q[1] -= s[1];
+    }
+
+    /// Something is touching the string between bar and bridge.
+    #[inline(always)]
+    pub(super) fn touched(&self) -> bool {
+        self.pick.is_some() || self.palm_left > 0
+    }
+
+    /// One sample of whatever touches the string. `w` is the cell the loop
+    /// has just written, `qi` the next one due at the bridge.
+    pub(super) fn touch(&mut self, w: usize, qi: usize) {
+        if !self.touched() {
+            return;
+        }
+        (self.w, self.qi) = (w, qi);
+        if self.pick.is_some() {
+            self.pick_step();
+        }
+        if self.palm_left > 0 {
+            self.palm_step();
+        }
     }
 
     #[inline]
@@ -649,26 +714,6 @@ impl SteelString {
         self.palm_left -= 1;
     }
 
-    #[inline]
-    fn ridge(&mut self) -> f32 {
-        self.ridge_ph += self.ride_inc;
-        if self.ridge_ph >= 1.0 {
-            self.ridge_ph -= 1.0;
-            self.ridge_a = self.ridge_b;
-            self.ridge_b = self.rng.bi();
-        }
-        let t = self.ridge_ph;
-        let r = self.ridge_a + (self.ridge_b - self.ridge_a) * t * t * (3.0 - 2.0 * t);
-        let v = if self.spec.wound {
-            // From crown to crown the bar drops into the groove: a cusp per
-            // winding, no two quite alike.
-            4.0 * t * (1.0 - t) - 0.667 + 0.7 * r
-        } else {
-            r
-        };
-        self.ride_amp * v
-    }
-
     /// Current pitch including the stretch, Hz (analysis).
     pub fn pitch(&self) -> f64 {
         self.f0
@@ -685,6 +730,7 @@ mod tests {
 
     pub(super) struct Rig {
         pub s: SteelString,
+        idle: SteelString,
         pub t: Touch,
         pub emf: Vec<f32>,
         pub force: Vec<f32>,
@@ -695,15 +741,16 @@ mod tests {
         pub fn new(open: f64, f0: f64) -> Self {
             let mut s = SteelString::new(StringSpec::new(open, 0.5715, 440.0, 0.0, 0.0, FS), FS, 3);
             s.set_pickup(crate::dsp::pickup::HORSESHOE, 0.0445);
-            Self { s, t: Touch { f0, speed: 0.0, mute: 0.0, mute_t60: 0.1, ghost: 0.0, noise: 0.0, bar_loss: 0.0 }, emf: vec![], force: vec![], mid: vec![] }
+            let idle = SteelString::new(s.spec, FS, 4);
+            Self { s, idle, t: Touch { f0, speed: 0.0, mute: 0.0, mute_t60: 0.1, ghost: 0.0, noise: 0.0, bar_loss: 0.0 }, emf: vec![], force: vec![], mid: vec![] }
         }
         pub fn run(&mut self, seconds: f64, mut each: impl FnMut(f64, &mut Touch)) {
             let ticks = (seconds * FS / TICK as f64) as usize;
             for k in 0..ticks {
                 each(k as f64 * TICK as f64 / FS, &mut self.t);
-                self.s.tick(&self.t, TICK);
+                self.s.tick(&self.t);
                 let (mut a, mut b, mut c) = ([0.0f32; TICK], [0.0f32; TICK], [0.0f32; TICK]);
-                self.s.run(TICK, &mut Outs { emf: &mut a, force: &mut b, air: &mut c });
+                crate::dsp::pack::run::<2, 1>([&mut self.s, &mut self.idle], &mut Outs { emf: &mut a, force: &mut b, air: &mut c });
                 self.emf.extend_from_slice(&a);
                 self.force.extend_from_slice(&b);
                 let k = (0.25 * self.s.period) as usize;
@@ -733,7 +780,7 @@ mod tests {
         let w = r.s.w;
         println!("leaving wave, m/s:");
         for k in (1..440).rev().step_by(4) {
-            print!("{:.2} ", r.s.buf[(w - k) & MASK][0]);
+            print!("{:.2} ", r.s.buf[(w - k) & r.s.mask][0]);
         }
         println!();
     }

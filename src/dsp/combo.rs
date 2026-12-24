@@ -10,8 +10,9 @@
 //! One half of the wave runs into the 6V6's grid, the other runs out of
 //! current: it leans before it breaks, and what it adds is mostly octave.
 
-use super::triode::{Koren, Stage, T12AX7};
-use super::{HighPass, LowPass, Rng, audio_taper};
+use super::triode::{Curve, Stage, T12AX7, root};
+use super::{HighPass, LowPass, Phasor, Rng, TICK, audio_taper, larger};
+use std::sync::LazyLock;
 
 /// Koren's 6V6GT [ART].
 struct Pentode;
@@ -45,20 +46,63 @@ const RK: f64 = 470.0;
 const RATIO: f64 = 46.8;
 /// Feedback fraction at V1B's cathode: 1.5k against 22k.
 const BETA: f32 = 0.0638;
-const TAB: usize = 4097;
-const U_MAX: f32 = 9.0;
+const U_MAX: f64 = 9.0;
 
-/// V1B and the 6V6 as one curve (grid volts in, speaker volts out), closed
-/// by the feedback; bias drift and supply sag move it slowly.
-struct Output {
-    v: Vec<f32>,
-    i: Vec<f32>,
-    inv: f32,
-    i0: f32,
+/// V1B and the 6V6 as one curve: grid volts in; speaker volts and the
+/// current drawn from the supply out.
+struct OutputCurve {
+    vi: Curve<2>,
     gain_v1b: f32,
-    u: f32,
-    /// Cathode bias drift, V, and its rate.
+    /// Where the grid ends up once the feedback has had its say, for the
+    /// supply at its best.
+    closed: Curve<1>,
+}
+
+static OUTPUT: LazyLock<OutputCurve> = LazyLock::new(|| {
+    // Quiescent point of the 6V6 with its cathode resistor.
+    let vg2 = 300.0;
+    let mut vk = 18.0;
+    for _ in 0..200 {
+        let i = Pentode::plate(-vk, B_PLUS - vk, vg2 - vk) + Pentode::screen(-vk, vg2 - vk);
+        vk = 0.8 * vk + 0.2 * RK * i;
+    }
+    let i0 = Pentode::plate(-vk, B_PLUS - vk, vg2 - vk);
+    // V1B, its cathode resistor unbypassed: plate volts for grid volts.
+    let v1b = |vg: f64, guess: f64| {
+        let i = root(0.0, 3.5e-3, guess, |i| T12AX7.ip(vg - 1500.0 * i, 270.0 - 100e3 * i - 1500.0 * i) - i);
+        (270.0 - 100e3 * i, i)
+    };
+    let (vp0, ip0) = v1b(0.0, 1e-3);
+    let (mut last_1b, mut last) = (1e-5, 1e-3);
+    let vi = Curve::new(U_MAX, |u| {
+        let vp;
+        (vp, last_1b) = v1b(u, last_1b);
+        // The grid of the 6V6: free below zero, conducting above.
+        let vgk = vp - vp0 - vk;
+        let vgk = if vgk > -1.0 { -1.0 + 3.2 * ((vgk + 1.0) / 3.2).tanh() } else { vgk };
+        // Load line about the resting point (the transformer lets the plate
+        // swing above the supply).
+        last = root(0.0, 0.2, last, |i| Pentode::plate(vgk, B_PLUS - vk - RA * (i - i0), vg2 - vk) - i);
+        [RA * (last - i0) / RATIO, last + Pentode::screen(vgk, vg2 - vk)]
+    });
+    let mut last = -U_MAX;
+    let closed = Curve::new(U_MAX, |y| {
+        last = root(-U_MAX - 1.0, U_MAX + 1.0, last, |w| y + f64::from(BETA * vi.at(w as f32)[0]) - w);
+        [last]
+    });
+    OutputCurve { vi, gain_v1b: ((v1b(0.05, ip0).0 - v1b(-0.05, ip0).0) / 0.1) as f32, closed }
+});
+
+/// The curve closed by the feedback; bias drift and supply sag move it
+/// slowly.
+struct Output {
+    curve: &'static OutputCurve,
+    i0: f32,
+    per_gain: f32,
+    /// Cathode bias drift, V, where it was heading per sample, and how
+    /// quickly it follows.
     bias: f32,
+    heading: f32,
     k_bias: f32,
     sag: f32,
     k_sag: f32,
@@ -66,105 +110,66 @@ struct Output {
 
 impl Output {
     fn new(fs: f64) -> Self {
-        // Quiescent point of the 6V6 with its cathode resistor.
-        let vg2 = 300.0;
-        let mut vk = 18.0;
-        for _ in 0..200 {
-            let i = Pentode::plate(-vk, B_PLUS - vk, vg2 - vk) + Pentode::screen(-vk, vg2 - vk);
-            vk = 0.8 * vk + 0.2 * RK * i;
-        }
-        let i0 = Pentode::plate(-vk, B_PLUS - vk, vg2 - vk);
-        // V1B: cathode follower-ish degeneration, solved per point.
-        let v1b = |vg: f64| -> f64 {
-            // Find the plate current with an unbypassed cathode resistor.
-            let (mut lo, mut hi) = (0.0f64, 3.5e-3);
-            for _ in 0..60 {
-                let i = 0.5 * (lo + hi);
-                let vk = 1500.0 * i;
-                let vp = 270.0 - 100e3 * i - vk;
-                if koren(&T12AX7, vg - vk, vp) > i { lo = i } else { hi = i }
-            }
-            270.0 - 100e3 * 0.5 * (lo + hi)
-        };
-        let vp0 = v1b(0.0);
-        let mut v = Vec::with_capacity(TAB);
-        let mut cur = Vec::with_capacity(TAB);
-        for k in 0..TAB {
-            let u = f64::from(-U_MAX + 2.0 * U_MAX * k as f32 / (TAB - 1) as f32);
-            // The grid of the 6V6: free below zero, conducting above.
-            let drive = v1b(u) - vp0;
-            let vgk = drive - vk;
-            let vgk = if vgk > -1.0 { -1.0 + 3.2 * ((vgk + 1.0) / 3.2).tanh() } else { vgk };
-            // Load line about the resting point (the transformer lets the
-            // plate swing above the supply).
-            let (mut lo, mut hi) = (0.0f64, 0.2);
-            for _ in 0..50 {
-                let i = 0.5 * (lo + hi);
-                let vpk = B_PLUS - vk - RA * (i - i0);
-                if Pentode::plate(vgk, vpk, vg2 - vk) > i { lo = i } else { hi = i }
-            }
-            let i = 0.5 * (lo + hi);
-            v.push((RA * (i - i0) / RATIO) as f32);
-            cur.push((i + Pentode::screen(vgk, vg2 - vk)) as f32);
-        }
-        let mid = TAB / 2;
-        let gain_v1b = ((v1b(0.05) - v1b(-0.05)) / 0.1) as f32;
-        let i_rest = cur[mid];
         Self {
-            v,
-            i: cur,
-            inv: (TAB - 1) as f32 / (2.0 * U_MAX),
-            i0: i_rest,
-            gain_v1b,
-            u: 0.0,
+            curve: &OUTPUT,
+            i0: OUTPUT.vi.middle()[1],
+            per_gain: 1.0 / OUTPUT.gain_v1b,
             bias: 0.0,
+            heading: 0.0,
             k_bias: (1.0 / (RK * 25e-6 * fs)) as f32,
             sag: 1.0,
             k_sag: (1.0 / (0.030 * fs)) as f32,
         }
     }
 
-    #[inline]
-    fn open(&self, u: f32) -> (f32, f32, f32) {
-        let x = ((u + U_MAX) * self.inv).clamp(0.0, (TAB - 2) as f32);
-        let k = x as usize;
-        let t = x - k as f32;
-        let dv = self.v[k + 1] - self.v[k];
-        (self.v[k] + t * dv, dv * self.inv, self.i[k] + t * (self.i[k + 1] - self.i[k]))
-    }
-
-    /// `x`: volts at V1B's grid. Returns speaker volts.
-    #[inline]
-    fn run(&mut self, x: f32) -> f32 {
-        // V1B inverts, the 6V6 inverts again and the transformer is wired so
-        // that the feedback is negative: u = x − β·V with V rising in −u.
-        let off = self.bias / self.gain_v1b;
-        let mut u = self.u;
-        for _ in 0..2 {
-            let (v, dv, _) = self.open(u + off);
-            let f = u - x - BETA * v * self.sag;
-            u -= f / (1.0 - BETA * dv * self.sag).max(0.05);
+    /// Volts at V1B's grid in, speaker volts out.
+    ///
+    /// V1B inverts, the 6V6 inverts again and the transformer is wired so
+    /// that the feedback is negative: with w the grid volts plus the drift of
+    /// the bias, w = x + bias + β·V(w)·sag, V falling. That has to be solved
+    /// for every sample, but bias and supply hardly move within a tick. So
+    /// all samples of a tick are solved side by side: once with both going on
+    /// as they were, which tells what current is drawn, and once more with
+    /// both moving as that current makes them.
+    fn block(&mut self, x: &mut [f32; TICK]) {
+        let mut off: [f32; TICK] = std::array::from_fn(|n| (self.bias + n as f32 * self.heading) * self.per_gain);
+        let mut sag = [self.sag; TICK];
+        let ([mut w], _) = self.curve.closed.block(&std::array::from_fn(|n| x[n] + off[n]));
+        let mut out = [0.0f32; TICK];
+        for last in [false, true] {
+            let ([v, _], slope) = self.curve.vi.block(&w);
+            for n in 0..TICK {
+                let g = BETA * sag[n];
+                w[n] -= (w[n] - off[n] - x[n] - g * v[n]) / larger(1.0 - g * slope[n], 0.05);
+            }
+            let ([v, i], _) = self.curve.vi.block(&w);
+            // More current than at rest: the cathode climbs (bias gets
+            // colder) and the valve rectifier drops the supply.
+            let cold = i.map(|i| (self.i0 - i) * RK as f32);
+            let drop = i.map(|i| larger(1.0 - 3.6 * larger(i - self.i0, 0.0), 0.7));
+            let (mut b, mut s) = (self.bias, self.sag);
+            for n in 0..TICK {
+                (off[n], sag[n]) = (b * self.per_gain, s);
+                b += (cold[n] - b) * self.k_bias;
+                s += (drop[n] - s) * self.k_sag;
+                out[n] = v[n] * s;
+            }
+            if last {
+                self.heading = (b - self.bias) / TICK as f32;
+                (self.bias, self.sag) = (b, s);
+            }
         }
-        self.u = u;
-        let (v, _, i) = self.open(u + off);
-        // More current than at rest: the cathode climbs (bias gets colder)
-        // and the valve rectifier drops the supply.
-        let di = i - self.i0;
-        self.bias += (-(di * RK as f32) - self.bias) * self.k_bias;
-        self.sag += ((1.0 - 3.6 * di.max(0.0)).max(0.7) - self.sag) * self.k_sag;
-        v * self.sag
+        *x = out;
     }
 
     fn clear(&mut self) {
-        self.u = 0.0;
         self.bias = 0.0;
+        self.heading = 0.0;
         self.sag = 1.0;
     }
 }
 
-fn koren(t: &Koren, vgk: f64, vpk: f64) -> f64 {
-    t.ip(vgk, vpk)
-}
+static V1A: LazyLock<Curve<1>> = LazyLock::new(|| Stage::curve(T12AX7, 270.0, 100e3, 1500.0, 34e3, 8.0));
 
 pub struct Combo {
     in_hp: HighPass,
@@ -178,8 +183,7 @@ pub struct Combo {
     /// bypass capacitor.
     tilt_lp: LowPass,
     noise: Rng,
-    hum: (f32, f32),
-    rot: (f32, f32),
+    hum: Phasor,
     /// Volume knob as last seen, and the pot's share at that rotation.
     pot: (f32, f32),
 }
@@ -194,10 +198,9 @@ pub struct ComboKnobs {
 
 impl Combo {
     pub fn new(fs: f64) -> Self {
-        let w = std::f64::consts::TAU * 120.0 / fs;
         Self {
             in_hp: HighPass::new(8.0, fs),
-            v1a: Stage::new(T12AX7, 270.0, 100e3, 1500.0, 34e3, 8.0),
+            v1a: Stage::new(&V1A),
             c1: HighPass::new(16.0, fs),
             miller: LowPass::new(11_000.0, fs),
             out: Output::new(fs),
@@ -205,39 +208,45 @@ impl Combo {
             ot_lp: LowPass::new(9_500.0, fs),
             tilt_lp: LowPass::new(720.0, fs),
             noise: Rng::new(0x5F1),
-            hum: (1.0, 0.0),
-            rot: (w.cos() as f32, w.sin() as f32),
+            hum: Phasor::new(120.0, fs),
             pot: (-1.0, 0.0),
         }
     }
 
     /// Volts at the jack in, volts at the voice coil out.
-    #[inline]
-    pub fn run(&mut self, vin: f32, k: &ComboKnobs, noise: f32) -> f32 {
-        // Uniform, with the variance of the hiss: one draw per sample.
-        let hiss = if noise > 0.0 { self.noise.bi() * 1.9e-5 * noise } else { 0.0 };
-        let a = self.c1.run(self.v1a.run(self.in_hp.run(vin) + hiss));
+    pub fn block(&mut self, x: &mut [f32; TICK], k: &ComboKnobs, noise: f32) {
         // Volume pot, then the tone network around it.
         if self.pot.0 != k.volume {
             self.pot = (k.volume, audio_taper(f64::from(k.volume)) as f32);
         }
-        let x = self.miller.run(a * self.pot.1);
-        let low = self.tilt_lp.run(x);
-        let x = low * (0.45 + 1.1 * k.bass) + (x - low) * (0.30 + 1.4 * k.treble);
-        let ripple = if noise > 0.0 {
-            let (c, s) = self.rot;
-            let (p, q) = self.hum;
-            self.hum = (p * c - q * s, p * s + q * c);
-            if self.hum.1.abs() < 1e-3 && self.hum.0 > 0.0 {
-                let m = (self.hum.0 * self.hum.0 + self.hum.1 * self.hum.1).sqrt();
-                self.hum = (self.hum.0 / m, self.hum.1 / m);
+        let (pot, low, high) = (self.pot.1, 0.45 + 1.1 * k.bass, 0.30 + 1.4 * k.treble);
+        self.in_hp.block(x);
+        if noise > 0.0 {
+            // Uniform, with the variance of the hiss: one draw per sample.
+            for x in x.iter_mut() {
+                *x += self.noise.bi() * 1.9e-5 * noise;
             }
-            self.hum.1 * 3e-4 * noise
-        } else {
-            0.0
-        };
-        let v = self.out.run(x + ripple);
-        self.ot_lp.run(self.ot_hp.run(v))
+        }
+        self.v1a.block(x);
+        self.c1.block(x);
+        for x in x.iter_mut() {
+            *x *= pot;
+        }
+        self.miller.block(x);
+        let mut dark = *x;
+        self.tilt_lp.block(&mut dark);
+        for n in 0..TICK {
+            x[n] = dark[n] * low + (x[n] - dark[n]) * high;
+        }
+        if noise > 0.0 {
+            let hum = self.hum.block();
+            for n in 0..TICK {
+                x[n] += hum[n] * 3e-4 * noise;
+            }
+        }
+        self.out.block(x);
+        self.ot_hp.block(x);
+        self.ot_lp.block(x);
     }
 
     pub fn clear(&mut self) {
@@ -267,14 +276,17 @@ mod tests {
         let f = 440.0;
         let n = 48_000;
         let mut h = [(0.0f64, 0.0f64); 3];
-        for i in 0..2 * n {
-            let ph = std::f64::consts::TAU * f * f64::from(i) / fs;
-            let y = f64::from(a.run(amp * ph.sin() as f32, &k, 0.0));
+        for i in (0..2 * n).step_by(TICK) {
+            let ph: [f64; TICK] = std::array::from_fn(|j| std::f64::consts::TAU * f * (i as usize + j) as f64 / fs);
+            let mut y = ph.map(|ph| amp * ph.sin() as f32);
+            a.block(&mut y, &k, 0.0);
             if i >= n {
-                for (m, z) in h.iter_mut().enumerate() {
-                    let p = ph * (m + 1) as f64;
-                    z.0 += y * p.cos();
-                    z.1 += y * p.sin();
+                for (ph, y) in ph.iter().zip(y) {
+                    for (m, z) in h.iter_mut().enumerate() {
+                        let p = ph * (m + 1) as f64;
+                        z.0 += f64::from(y) * p.cos();
+                        z.1 += f64::from(y) * p.sin();
+                    }
                 }
             }
         }
@@ -313,13 +325,17 @@ mod tests {
             let mut a = Combo::new(fs);
             let k = ComboKnobs { volume, treble: 0.6, bass: 0.4 };
             let n = 96_000usize;
-            let x: Vec<f64> = (0..2 * n)
-                .map(|i| {
-                    let t = i as f64 / fs;
-                    let w = std::f64::consts::TAU;
-                    f64::from(a.run((amp * ((w * 440.0 * t).sin() + (w * 550.0 * t).sin())) as f32, &k, 0.0))
+            let x: Vec<f64> = (0..2 * n / TICK)
+                .flat_map(|i| {
+                    let mut y = std::array::from_fn(|j| {
+                        let w = std::f64::consts::TAU * (i * TICK + j) as f64 / fs;
+                        (amp * ((w * 440.0).sin() + (w * 550.0).sin())) as f32
+                    });
+                    a.block(&mut y, &k, 0.0);
+                    y
                 })
                 .skip(n)
+                .map(f64::from)
                 .collect();
             // One second: every multiple of 1 Hz is an exact bin.
             let bin = |f: f64| {

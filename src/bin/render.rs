@@ -1,6 +1,6 @@
 //! Offline renderer for listening tests and analysis.
 //!
-//! lapsteel-render <out.wav> <preset file | default> [script] [seconds] [rate] [key=value …]
+//! kauaitar-render <out.wav> <preset file | default> [script] [seconds] [rate] [key=value …]
 //!
 //! Scripts: n64 (one key, held), d64 (the key at five velocities), s60-67
 //! (one key, slide to another), octave (the recorded gesture: an A6 chord
@@ -8,10 +8,10 @@
 //! chords, chimes, phrase, scale, low, idle; or @file, a list of events:
 //!   <seconds> <key> <duration> <velocity 0..1>
 //!   <seconds> wheel|bend|sustain|chime <value>
-//! LAPSTEEL_PROBE=1 prints levels every 100 ms.
+//! KAUAITAR_PROBE=1 prints levels every 100 ms.
 
-use lapsteel::dsp::engine::Engine;
-use lapsteel::params::{LapsteelParams, controls_from_preset, set_named};
+use kauaitar::dsp::engine::Engine;
+use kauaitar::params::{KauaitarParams, controls_from_preset, set_named};
 
 #[derive(Clone, Copy)]
 enum E {
@@ -179,13 +179,13 @@ fn script(name: &str, secs: f64) -> Vec<(f64, E)> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (opts, pos): (Vec<String>, Vec<String>) = a.into_iter().partition(|s| s.contains('=') && !s.contains('/'));
-    let out = pos.first().cloned().unwrap_or_else(|| "lapsteel.wav".into());
+    let out = pos.first().cloned().unwrap_or_else(|| "kauaitar.wav".into());
     let preset = pos.get(1).cloned().unwrap_or_else(|| "default".into());
     let name = pos.get(2).cloned().unwrap_or_else(|| "aloha".into());
     let secs: f64 = pos.get(3).and_then(|s| s.parse().ok()).unwrap_or(8.0);
     let fs: f64 = pos.get(4).and_then(|s| s.parse().ok()).unwrap_or(48_000.0);
     let mut c = if preset == "default" {
-        LapsteelParams::new().controls()
+        KauaitarParams::new().controls()
     } else {
         controls_from_preset(&std::fs::read_to_string(&preset).expect("preset file")).expect("preset")
     };
@@ -200,8 +200,8 @@ fn main() {
         assert!(set_named(&mut c, k, v.parse().expect("number")), "unknown control {k}");
     }
     let ev = name.strip_prefix('@').map_or_else(|| script(&name, secs), read_events);
-    let probe = std::env::var("LAPSTEEL_PROBE").is_ok();
-    let mut e = Engine::new(fs, lapsteel::SERIAL);
+    let probe = std::env::var("KAUAITAR_PROBE").is_ok();
+    let mut e = Engine::new(fs, kauaitar::SERIAL);
     if let Some(b) = bar {
         e.rest_bar(b, &c);
     }
@@ -209,7 +209,7 @@ fn main() {
     let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
     let start = std::time::Instant::now();
     let (mut t, mut k, mut next) = (0usize, 0usize, 0.0);
-    let _ftz = lapsteel::denormals::NoDenormals::new();
+    let _ftz = kauaitar::denormals::NoDenormals::new();
     while t < n {
         while k < ev.len() && (ev[k].0 * fs) as usize <= t {
             match ev[k].1 {

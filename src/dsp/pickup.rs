@@ -14,8 +14,9 @@
 //! −dΦ/dt. The finite length of string the coil sees (the aperture) is a
 //! low-pass on each string, set by its own wave speed.
 
-use super::audio_taper;
 use super::mna::Net;
+use super::simd::F4;
+use super::{TICK, audio_taper};
 
 /// Volts per (unit relative flux per second): 1 mm of motion at 440 Hz over
 /// the pickup gives a few hundred millivolts.
@@ -46,19 +47,36 @@ pub const HORSESHOE: Sense = Sense { gap: 6.5e-3, q: 0.95, aperture: 24e-3, r: 6
 /// more curved.
 pub const PLANK: Sense = Sense { gap: 4.2e-3, q: 1.15, aperture: 9e-3, r: 7600.0, l: 2.3, c: 90e-12 };
 
+/// Relative flux against displacement, ready to be worked out for four
+/// strings at a time.
+#[derive(Clone, Copy)]
+pub struct Law {
+    /// 1/h, −q, and the next two terms of the series.
+    ih: F4,
+    q: F4,
+    c2: F4,
+    c3: F4,
+}
+
 impl Sense {
-    /// Relative flux for a displacement (m) from rest; zero at rest.
     /// (1 + e)^(−q) − 1 to third order, e = 2x + x² + y², x = z/h.
-    #[inline]
-    pub fn flux(&self, z: f32, y: f32) -> f32 {
-        let ih = 1.0 / self.gap;
-        let x = z * ih;
-        let yy = y * ih;
-        let e = (x * (2.0 + x) + yy * yy).clamp(-0.6, 0.9);
+    pub fn law(&self) -> Law {
         let q = self.q;
         let c2 = 0.5 * q * (q + 1.0);
         let c3 = c2 * (q + 2.0) * (1.0 / 3.0);
-        e * (-q + e * (c2 - e * c3))
+        Law { ih: F4::splat(1.0 / self.gap), q: F4::splat(-q), c2: F4::splat(c2), c3: F4::splat(c3) }
+    }
+}
+
+impl Law {
+    /// Relative flux for displacements (m) from rest, `z` along the pole and
+    /// `y` across it; zero at rest.
+    #[inline(always)]
+    pub fn flux(&self, z: F4, y: F4) -> F4 {
+        let x = z * self.ih;
+        let yy = y * self.ih;
+        let e = (x * (F4::splat(2.0) + x) + yy * yy).max(F4::splat(-0.6)).min(F4::splat(0.9));
+        e * (self.q + e * (self.c2 - e * self.c3))
     }
 }
 
@@ -102,9 +120,14 @@ impl Circuit {
         self.net.build();
     }
 
-    #[inline]
-    pub fn run(&mut self, emf: f32) -> f32 {
-        self.net.run(f64::from(emf)) as f32
+    /// Volts in the coil in, volts at the jack out.
+    pub fn block(&mut self, x: &mut [f32; TICK]) {
+        self.net.block(x);
+    }
+
+    /// The coil has stopped ringing.
+    pub fn is_still(&self) -> bool {
+        self.net.is_still()
     }
 
     pub fn clear(&mut self) {
@@ -121,7 +144,8 @@ mod tests {
         let phi: Vec<f32> = (0..n)
             .map(|k| {
                 let d = amp * (std::f32::consts::TAU * k as f32 / n as f32).sin();
-                if vertical { HORSESHOE.flux(d, 0.0) } else { HORSESHOE.flux(0.0, d) }
+                let (z, y) = if vertical { (d, 0.0) } else { (0.0, d) };
+                HORSESHOE.law().flux(F4::splat(z), F4::splat(y)).array()[0]
             })
             .collect();
         std::array::from_fn(|h| {
@@ -148,15 +172,16 @@ mod tests {
 
     fn level(c: &mut Circuit, f: f64, fs: f64) -> f64 {
         c.clear();
-        let n = (fs * 0.3) as usize;
+        let n = (fs * 0.3) as usize / TICK;
         let mut acc = 0.0;
         for k in 0..n {
-            let y = c.run((std::f64::consts::TAU * f * k as f64 / fs).sin() as f32);
-            if k > n / 2 {
-                acc += f64::from(y).powi(2);
+            let mut y = std::array::from_fn(|i| (std::f64::consts::TAU * f * (k * TICK + i) as f64 / fs).sin() as f32);
+            c.block(&mut y);
+            if k >= n / 2 {
+                acc += y.iter().map(|y| f64::from(*y).powi(2)).sum::<f64>();
             }
         }
-        10.0 * (acc / (n / 2) as f64 * 2.0).log10()
+        10.0 * (acc / ((n - n / 2) * TICK) as f64 * 2.0).log10()
     }
 
     /// Open, the coil rings between 3 and 4.5 kHz; with the tone pot closed

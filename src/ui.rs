@@ -16,8 +16,8 @@
 
 use crate::dsp::NS;
 use crate::dsp::strings::TUNINGS;
-use crate::params::LapsteelParams;
-use crate::params::LapsteelParamsParamId as P;
+use crate::params::KauaitarParams;
+use crate::params::KauaitarParamsParamId as P;
 use crate::params::load_f32;
 use crate::presets::{self, Preset};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
@@ -33,12 +33,12 @@ pub const MIN_H: u32 = if cfg!(target_os = "ios") { 320 } else { 380 };
 pub const MAX_W: u32 = 2800;
 pub const MAX_H: u32 = 1900;
 
-type Ctx = PluginContext<LapsteelParams>;
+type Ctx = PluginContext<KauaitarParams>;
 
 /// Display face for titles and labels: a static, renamed subset of an open
-/// geometric sans of the period (assets/lapsteel-caps-OFL.txt).
-const CAPS: &[u8] = include_bytes!("../assets/lapsteel-caps.ttf");
-const CAPS_NAME: &str = "lapsteel-caps";
+/// geometric sans of the period (assets/kauaitar-caps-OFL.txt).
+const CAPS: &[u8] = include_bytes!("../assets/kauaitar-caps.ttf");
+const CAPS_NAME: &str = "kauaitar-caps";
 
 // ---------------------------------------------------------------------------
 // Palette
@@ -1078,11 +1078,11 @@ fn current_preset(ctx: &Ctx, infos: &[ParamInfo]) -> Option<usize> {
 }
 
 fn open_id() -> egui::Id {
-    egui::Id::new("lapsteel-presets-open")
+    egui::Id::new("kauaitar-presets-open")
 }
 
 fn last_id() -> egui::Id {
-    egui::Id::new("lapsteel-preset-last")
+    egui::Id::new("kauaitar-preset-last")
 }
 
 fn header(ui: &mut egui::Ui, ctx: &Ctx, k: Look, r: Rect, infos: &[ParamInfo]) {
@@ -1117,7 +1117,7 @@ fn header(ui: &mut egui::Ui, ctx: &Ctx, k: Look, r: Rect, infos: &[ParamInfo]) {
     }
     // The name, letter by letter with air between them, if there is room.
     let mut left = r.left() + GAP + 2.0;
-    let name = "LAPSTEEL";
+    let name = "KAUAITAR";
     let font = k.cap(20.0);
     let air = 0.24 * font.size;
     let wide: f32 = name.chars().map(|c| width_of(ui.painter(), &c.to_string(), font.clone()) + air).sum();
@@ -1265,7 +1265,7 @@ fn load_caps(ctx: &egui::Context) -> bool {
     if ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
         return true;
     }
-    let id = egui::Id::new("lapsteel-font");
+    let id = egui::Id::new("kauaitar-font");
     if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
         let mut defs = ctx.fonts(|f| f.definitions().clone());
         defs.font_data.insert(CAPS_NAME.into(), Arc::new(egui::FontData::from_static(CAPS)));
@@ -1281,7 +1281,7 @@ fn load_caps(ctx: &egui::Context) -> bool {
     false
 }
 
-pub fn lapsteel_ui(ui: &mut egui::Ui, ctx: &Ctx) {
+pub fn kauaitar_ui(ui: &mut egui::Ui, ctx: &Ctx) {
     let win = ui.max_rect();
     ui.painter().rect_filled(win, CornerRadius::ZERO, BG);
     let p = plan(win);
@@ -1289,7 +1289,7 @@ pub fn lapsteel_ui(ui: &mut egui::Ui, ctx: &Ctx) {
     let infos = ctx.params().param_infos();
     picture(ui, ctx, k, p.art);
     if let Some(tabs) = p.tabs {
-        let id = egui::Id::new("lapsteel-tab");
+        let id = egui::Id::new("kauaitar-tab");
         let mut cur: usize = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(0);
         let w = tabs.width() / 4.0;
         for (g, grp) in GROUPS.iter().enumerate() {
@@ -1353,7 +1353,7 @@ pub(crate) mod tests {
     }
 
     /// An editor context that writes into `params`, as a host would.
-    fn live(params: &Arc<LapsteelParams>) -> Ctx {
+    fn live(params: &Arc<KauaitarParams>) -> Ctx {
         let (a, b, c, d) = (params.clone(), params.clone(), params.clone(), params.clone());
         PluginContext::from_closures(
             truce_core::editor::ClosureBridge {
@@ -1377,7 +1377,7 @@ pub(crate) mod tests {
     /// One frame of the editor with these events.
     fn frame(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), events: Vec<egui::Event>) {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size.0, size.1))), events, focused: true, ..Default::default() };
-        let _ = egui.run_ui(input, |ui| lapsteel_ui(ui, ctx));
+        let _ = egui.run_ui(input, |ui| kauaitar_ui(ui, ctx));
     }
 
     fn click(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), at: Pos2) {
@@ -1392,7 +1392,7 @@ pub(crate) mod tests {
     /// and closes; the veil closes it without loading anything.
     #[test]
     fn the_preset_list_answers() {
-        let params = Arc::new(LapsteelParams::new());
+        let params = Arc::new(KauaitarParams::new());
         let ctx = live(&params);
         let egui = egui::Context::default();
         let size = (1180.0, 620.0);
@@ -1425,7 +1425,7 @@ pub(crate) mod tests {
     /// the tabs of a small window change the group.
     #[test]
     fn knobs_and_tabs_answer() {
-        let params = Arc::new(LapsteelParams::new());
+        let params = Arc::new(KauaitarParams::new());
         let ctx = live(&params);
         let egui = egui::Context::default();
         let size = (480.0, 380.0);
@@ -1466,7 +1466,7 @@ pub(crate) mod tests {
         }
         ids.sort_unstable();
         ids.dedup();
-        let mut all: Vec<u32> = LapsteelParams::new().param_infos().iter().map(|i| i.id).collect();
+        let mut all: Vec<u32> = KauaitarParams::new().param_infos().iter().map(|i| i.id).collect();
         all.sort_unstable();
         assert_eq!(ids, all);
     }

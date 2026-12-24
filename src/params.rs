@@ -53,7 +53,7 @@ pub const BUILDS: [Build; 3] = [Build::Pan, Build::Plank, Build::Koa];
 pub const AMPS: [AmpMode; 3] = [AmpMode::Combo, AmpMode::Stage, AmpMode::Line];
 
 #[derive(Params)]
-pub struct LapsteelParams {
+pub struct KauaitarParams {
     // ---- the bar (left hand) -------------------------------------------
     /// What a key does while others are held: slide a ringing string, or
     /// be picked on its own.
@@ -168,7 +168,7 @@ pub struct LapsteelParams {
     pub ui: UiShared,
 }
 
-impl LapsteelParams {
+impl KauaitarParams {
     pub fn fmt_time(&self, v: f64) -> String {
         if v < 0.0015 {
             "Off".into()
@@ -332,7 +332,7 @@ pub fn set_named(c: &mut Controls, key: &str, v: f64) -> bool {
 
 /// Controls of a `.preset` file's `[params]` table on top of the defaults.
 pub fn controls_from_preset(text: &str) -> Result<Controls, String> {
-    let mut c = LapsteelParams::new().controls();
+    let mut c = KauaitarParams::new().controls();
     let mut in_params = false;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();

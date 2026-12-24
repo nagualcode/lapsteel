@@ -10,7 +10,8 @@
 //! 1.04 kHz. Above 1.2 kHz the recording only gives levels per band, so the
 //! body there is a dense set of modes tuned to those levels.
 
-use super::{HighPass, LowPass, Rng};
+use super::simd::F4;
+use super::{HighPass, LowPass, Rng, TICK};
 
 /// Frequency (Hz), Q, in-phase and quadrature residues [MEASURED].
 const LOW: [[f32; 4]; 12] = [
@@ -146,16 +147,34 @@ impl Body {
         self.a2[k] = ((1.0 - w / q + w * w) * n) as f32;
     }
 
-    #[inline]
-    pub fn run(&mut self, x: f32) -> f32 {
-        let mut s = 0.0;
-        for k in 0..NM {
-            let y = self.b0[k] * x + self.z1[k];
-            self.z1[k] = self.b1[k] * x - self.a1[k] * y + self.z2[k];
-            self.z2[k] = self.b2[k] * x - self.a2[k] * y;
-            s += y;
+    /// Force at the bridge in, pressure at the microphone out.
+    pub fn block(&mut self, x: &[f32; TICK]) -> [f32; TICK] {
+        let mut sum = [F4::splat(0.0); TICK];
+        // Four modes at a time over the whole block.
+        for k in (0..NM).step_by(4) {
+            let get = |v: &[f32; NM]| F4::new(v[k..k + 4].try_into().expect("four modes"));
+            let (b0, b1, b2, a1, a2) = (get(&self.b0), get(&self.b1), get(&self.b2), get(&self.a1), get(&self.a2));
+            let (mut z1, mut z2) = (get(&self.z1), get(&self.z2));
+            for i in 0..TICK {
+                let u = F4::splat(x[i]);
+                let y = b0 * u + z1;
+                z1 = b1 * u - a1 * y + z2;
+                z2 = b2 * u - a2 * y;
+                sum[i] = sum[i] + y;
+            }
+            self.z1[k..k + 4].copy_from_slice(&z1.array());
+            self.z2[k..k + 4].copy_from_slice(&z2.array());
         }
-        s + self.fade.run(self.direct * x + RISE * self.rise.run(x))
+        let mut rest = *x;
+        self.rise.block(&mut rest);
+        for i in 0..TICK {
+            rest[i] = self.direct * x[i] + RISE * rest[i];
+        }
+        self.fade.block(&mut rest);
+        std::array::from_fn(|i| {
+            let y = sum[i].array();
+            (y[0] + y[1] + y[2] + y[3]) + rest[i]
+        })
     }
 
     pub fn clear(&mut self) {
@@ -172,15 +191,16 @@ mod tests {
 
     fn db(b: &mut Body, f: f64, fs: f64) -> f64 {
         b.clear();
-        let n = (fs * 0.6) as usize;
+        let n = (fs * 0.6) as usize / TICK;
         let mut acc = 0.0;
         for k in 0..n {
-            let y = b.run((std::f64::consts::TAU * f * k as f64 / fs).sin() as f32);
-            if k > n / 2 {
-                acc += f64::from(y).powi(2);
+            let x = std::array::from_fn(|i| (std::f64::consts::TAU * f * (k * TICK + i) as f64 / fs).sin() as f32);
+            let y = b.block(&x);
+            if k >= n / 2 {
+                acc += y.iter().map(|y| f64::from(*y).powi(2)).sum::<f64>();
             }
         }
-        10.0 * (acc / (n / 2) as f64 * 2.0).log10()
+        10.0 * (acc / ((n - n / 2) * TICK) as f64 * 2.0).log10()
     }
 
     /// Above the modal fit, the band levels of the recording.

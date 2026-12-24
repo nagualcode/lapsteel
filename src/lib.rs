@@ -1,4 +1,4 @@
-//! Lapsteel: a Hawaiian lap steel guitar, modelled from the bar down. The
+//! Kauaitar: a Hawaiian lap steel guitar, modelled from the bar down. The
 //! DSP lives in [`dsp`], one file per physical stage; this file maps
 //! parameters and MIDI.
 
@@ -12,7 +12,7 @@ pub mod ui;
 
 use dsp::NS;
 use dsp::engine::{Controls, Engine};
-use params::{LapsteelParams, UiShared, store_f32};
+use params::{KauaitarParams, UiShared, store_f32};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use truce::prelude::*;
@@ -25,7 +25,7 @@ pub const SERIAL: u32 = 1932;
 /// Keys of one chord that can be sorted before they are picked.
 const CHORD: usize = 32;
 
-pub struct LapsteelState {
+pub struct KauaitarState {
     engine: Option<Engine>,
     left: Vec<f32>,
     right: Vec<f32>,
@@ -37,13 +37,13 @@ pub struct LapsteelState {
     tail: u32,
 }
 
-impl Default for LapsteelState {
+impl Default for KauaitarState {
     fn default() -> Self {
         Self { engine: None, left: vec![0.0; MAX_CHUNK], right: vec![0.0; MAX_CHUNK], last_epoch: 0, expression: None, tail: 0 }
     }
 }
 
-pub struct Lapsteel;
+pub struct Kauaitar;
 
 /// Key, velocity and channel of a note-on of either MIDI.
 fn note_on(body: &EventBody) -> Option<(u8, f32, u8)> {
@@ -62,9 +62,9 @@ fn bend32(v: u32) -> f32 {
     ((f64::from(v) - 2_147_483_648.0) / 2_147_483_648.0) as f32
 }
 
-impl Lapsteel {
+impl Kauaitar {
     /// Everything but note-ons. Returns true on a panic request.
-    fn handle_event(state: &mut LapsteelState, c: &Controls, body: &EventBody) -> bool {
+    fn handle_event(state: &mut KauaitarState, c: &Controls, body: &EventBody) -> bool {
         let engine = state.engine.as_mut().expect("engine");
         let mpe = c.hands.mpe;
         match *body {
@@ -83,7 +83,7 @@ impl Lapsteel {
         false
     }
 
-    fn controller(state: &mut LapsteelState, channel: u8, cc: u8, v: f32) -> bool {
+    fn controller(state: &mut KauaitarState, channel: u8, cc: u8, v: f32) -> bool {
         let player = &mut state.engine.as_mut().expect("engine").player;
         match cc {
             1 => player.set_wheel(v),
@@ -103,7 +103,7 @@ impl Lapsteel {
     }
 
     /// Another preset is another guitar: the old one stops at once.
-    fn check_preset(state: &mut LapsteelState, params: &LapsteelParams) {
+    fn check_preset(state: &mut KauaitarState, params: &KauaitarParams) {
         let epoch = params.ui.preset_epoch.load(Ordering::Relaxed);
         if epoch != state.last_epoch
             && let Some(e) = state.engine.as_mut()
@@ -113,7 +113,7 @@ impl Lapsteel {
         state.last_epoch = epoch;
     }
 
-    fn publish(state: &LapsteelState, pedal: f32, ui: &UiShared) {
+    fn publish(state: &KauaitarState, pedal: f32, ui: &UiShared) {
         let Some(engine) = state.engine.as_ref() else { return };
         let frets = engine.player.frets();
         let mut held = 0;
@@ -129,9 +129,9 @@ impl Lapsteel {
     }
 }
 
-impl PluginLogic for Lapsteel {
-    type Params = LapsteelParams;
-    type DspState = LapsteelState;
+impl PluginLogic for Kauaitar {
+    type Params = KauaitarParams;
+    type DspState = KauaitarState;
 
     fn bus_layouts() -> Vec<BusLayout> {
         vec![BusLayout::new().with_output("Main", ChannelConfig::Stereo)]
@@ -221,7 +221,7 @@ impl PluginLogic for Lapsteel {
     }
 
     fn editor(params: Arc<Self::Params>) -> Box<dyn Editor> {
-        EguiEditor::new(params, (ui::WINDOW_W, ui::WINDOW_H), ui::lapsteel_ui)
+        EguiEditor::new(params, (ui::WINDOW_W, ui::WINDOW_H), ui::kauaitar_ui)
             .with_visuals(ui::visuals())
             .resizable(true)
             .min_size((ui::MIN_W, ui::MIN_H))
@@ -231,8 +231,8 @@ impl PluginLogic for Lapsteel {
 }
 
 truce::plugin! {
-    logic: Lapsteel,
-    params: LapsteelParams,
+    logic: Kauaitar,
+    params: KauaitarParams,
 }
 
 // Makes the allocation gate real under `--features rt-paranoid`; expands to

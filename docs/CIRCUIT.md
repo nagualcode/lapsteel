@@ -1,4 +1,4 @@
-# Lapsteel: the engineering record
+# Kauaitar: the engineering record
 
 How the instrument is built, where every number comes from, and what is missing.
 

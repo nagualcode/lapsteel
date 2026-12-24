@@ -1,4 +1,4 @@
-"""Measurements on lapsteel-render, or on any recording.
+"""Measurements on kauaitar-render, or on any recording.
 
   analyze.py tune [key=value …]          tuning of held keys, cents
   analyze.py glide KEY [key=value …]     pitch just after plucks of rising strength
@@ -8,7 +8,7 @@
   analyze.py presets [SCRIPT]            loudness, peak and speed of every factory preset (needs ffmpeg)
 
 key=value pairs are preset keys (glide=0.9, amp=2, …). Build the renderer first:
-  cargo build --release --no-default-features --bin lapsteel-render"""
+  cargo build --release --no-default-features --bin kauaitar-render"""
 import glob
 import os
 import re
@@ -20,7 +20,7 @@ import numpy as np
 from scipy.signal import butter, hilbert, sosfiltfilt
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-RENDER = os.path.join(ROOT, "target", "release", "lapsteel-render")
+RENDER = os.path.join(ROOT, "target", "release", "kauaitar-render")
 PLAIN = ["vibrato=0", "loose=0", "approach=0", "noise=0", "amp=2", "room=0", "reverb=0"]
 
 
