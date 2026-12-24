@@ -1,0 +1,22 @@
+[vendor]
+name = "Jardim Sonoro"
+id = "com.jardimsonoro"
+url = "https://github.com/nagualcode/lapsteel"
+au_manufacturer = "JdSn"
+
+[[plugin]]
+name = "Lapsteel"
+bundle_id = "lapsteel"
+crate = "lapsteel"
+category = "instrument"
+description = """
+A Hawaiian lap steel guitar, modelled from the bar down: eight strings, a \
+heavy steel bar that slides, rolls and rattles over them, picks, palm chimes, \
+a pickup or a koa body, and a small valve amplifier. It plays from any \
+MIDI keyboard and has no frets to speak of.
+"""
+fourcc = "LpSt"
+au3_subtype = "LpS3"
+au_tag = "Synthesizer"
+vst3_subcategory = "Synth"
+au3_name = "Lapsteel (AUv3)"

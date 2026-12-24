@@ -1,0 +1,204 @@
+//! Offline renderer for listening tests and analysis.
+//!
+//! lapsteel-render <out.wav> <preset file | default> [script] [seconds] [rate] [key=value …]
+//!
+//! Scripts: n64 (one key, held), d64 (the key at five velocities), s60-67
+//! (one key, slide to another), octave (the recorded gesture: an A6 chord
+//! picked near the nut and slid up an octave), aloha (a melody in legato),
+//! chords, chimes, scale, low, idle.
+//! LAPSTEEL_PROBE=1 prints levels every 100 ms.
+
+use lapsteel::dsp::engine::Engine;
+use lapsteel::params::{LapsteelParams, controls_from_preset, set_named};
+
+#[derive(Clone, Copy)]
+enum E {
+    On(u8, f32),
+    Off(u8),
+    Pedal(bool),
+    Wheel(f32),
+    Bend(f32),
+}
+
+fn script(name: &str, secs: f64) -> Vec<(f64, E)> {
+    let mut e = Vec::new();
+    let mut note = |t: f64, d: f64, n: u8, v: f32| {
+        e.push((t, E::On(n, v)));
+        e.push((t + d, E::Off(n)));
+    };
+    match name {
+        "idle" => {}
+        "octave" => {
+            for n in [52u8, 54, 57, 61] {
+                note(0.35, 0.40, n, 0.85);
+            }
+            for n in [64u8, 66, 69, 73] {
+                note(0.66, secs - 1.6, n, 0.5);
+            }
+        }
+        // "x52,54,57,61": the chord picked, then slid up an octave as in the
+        // recordings (still 0.32 s, about 0.95 s on the way).
+        s if s.starts_with('x') => {
+            let ns: Vec<u8> = s[1..].split(',').map(|n| n.parse().expect("note")).collect();
+            for &n in &ns {
+                note(0.35, 0.40, n, 0.85);
+            }
+            for &n in &ns {
+                note(0.67, secs - 1.6, n + 12, 0.5);
+            }
+        }
+        "chords" => {
+            let p: [&[u8]; 4] = [&[60, 64, 67, 69], &[65, 69, 72], &[62, 65, 69], &[55, 59, 62, 67]];
+            let bar = secs / 4.3;
+            for (k, ch) in p.iter().enumerate() {
+                for &n in *ch {
+                    note(0.1 + k as f64 * bar, bar * 1.04, n, 0.72);
+                }
+            }
+        }
+        "chimes" => {
+            for (k, n) in [64u8, 67, 72, 76, 74, 72].iter().enumerate() {
+                note(0.1 + k as f64 * secs / 6.5, secs / 6.5 * 0.9, *n, 0.75);
+            }
+        }
+        // Aloha ʻOe (Liliʻuokalani, 1878), the chorus, legato where a steel
+        // player would slide.
+        "aloha" => {
+            let b = secs / 17.0;
+            let m: [(f64, f64, u8, f32); 17] = [
+                (0.0, 1.05, 67, 0.75),
+                (1.0, 0.55, 72, 0.6),
+                (1.5, 2.0, 76, 0.7),
+                (3.5, 0.5, 74, 0.7),
+                (4.0, 1.05, 72, 0.7),
+                (5.0, 0.55, 69, 0.55),
+                (5.5, 2.3, 72, 0.7),
+                (8.0, 1.05, 67, 0.75),
+                (9.0, 0.55, 72, 0.6),
+                (9.5, 1.5, 76, 0.75),
+                (11.0, 0.55, 74, 0.6),
+                (11.5, 0.5, 72, 0.65),
+                (12.0, 1.05, 71, 0.7),
+                (13.0, 0.5, 72, 0.6),
+                (13.5, 0.5, 71, 0.6),
+                (14.0, 0.5, 69, 0.6),
+                (14.5, 2.0, 67, 0.75),
+            ];
+            for (t, d, n, v) in m {
+                note(0.1 + t * b, d * b, n, v);
+            }
+        }
+        "scale" => {
+            for (k, n) in [45u8, 52, 57, 60, 64, 67, 72, 76, 81, 86, 91].iter().enumerate() {
+                note(0.1 + k as f64 * secs / 11.5, secs / 11.5 * 0.9, *n, 0.7);
+            }
+        }
+        "low" => {
+            for (k, n) in [33u8, 38, 40, 45].iter().enumerate() {
+                note(0.1 + k as f64 * secs / 4.2, secs / 4.2 * 0.85, *n, 0.8);
+            }
+        }
+        s if s.starts_with('n') && s[1..].parse::<u8>().is_ok() => note(0.1, secs * 0.85, s[1..].parse().unwrap(), 0.75),
+        s if s.starts_with('d') && s[1..].parse::<u8>().is_ok() => {
+            for (k, v) in [0.15f32, 0.35, 0.55, 0.8, 1.0].iter().enumerate() {
+                note(0.1 + k as f64 * secs / 5.2, secs / 5.2 * 0.8, s[1..].parse().unwrap(), *v);
+            }
+        }
+        s if s.starts_with('s') && s.contains('-') => {
+            let (a, b) = s[1..].split_once('-').unwrap();
+            note(0.1, secs * 0.4, a.parse().unwrap(), 0.8);
+            note(secs * 0.35, secs * 0.55, b.parse().unwrap(), 0.6);
+        }
+        "wheel" => {
+            note(0.1, secs * 0.85, 69, 0.8);
+            e.push((secs * 0.4, E::Wheel(1.0)));
+            e.push((secs * 0.6, E::Wheel(0.0)));
+            e.push((secs * 0.7, E::Bend(1.0)));
+            e.push((secs * 0.75, E::Bend(0.0)));
+        }
+        "pedal" => {
+            e.push((0.05, E::Pedal(true)));
+            for (k, n) in [48u8, 55, 60, 64, 67].iter().enumerate() {
+                e.push((0.1 + 0.2 * k as f64, E::On(*n, 0.7)));
+                e.push((0.2 + 0.2 * k as f64, E::Off(*n)));
+            }
+            e.push((secs * 0.8, E::Pedal(false)));
+        }
+        other => panic!("unknown script {other}"),
+    }
+    e.sort_by(|a, b| a.0.total_cmp(&b.0));
+    e
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let (opts, pos): (Vec<String>, Vec<String>) = a.into_iter().partition(|s| s.contains('=') && !s.contains('/'));
+    let out = pos.first().cloned().unwrap_or_else(|| "lapsteel.wav".into());
+    let preset = pos.get(1).cloned().unwrap_or_else(|| "default".into());
+    let name = pos.get(2).cloned().unwrap_or_else(|| "aloha".into());
+    let secs: f64 = pos.get(3).and_then(|s| s.parse().ok()).unwrap_or(8.0);
+    let fs: f64 = pos.get(4).and_then(|s| s.parse().ok()).unwrap_or(48_000.0);
+    let mut c = if preset == "default" {
+        LapsteelParams::new().controls()
+    } else {
+        controls_from_preset(&std::fs::read_to_string(&preset).expect("preset file")).expect("preset")
+    };
+    let mut bar = None;
+    for o in &opts {
+        let (k, v) = o.split_once('=').unwrap();
+        if k == "bar" {
+            // Where the hand rests before the first note (fret).
+            bar = v.parse::<f32>().ok();
+            continue;
+        }
+        assert!(set_named(&mut c, k, v.parse().expect("number")), "unknown control {k}");
+    }
+    let ev = script(&name, secs);
+    let probe = std::env::var("LAPSTEEL_PROBE").is_ok();
+    let mut e = Engine::new(fs, lapsteel::SERIAL);
+    if let Some(b) = bar {
+        e.rest_bar(b, &c);
+    }
+    let n = (secs * fs) as usize;
+    let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let start = std::time::Instant::now();
+    let (mut t, mut k, mut next) = (0usize, 0usize, 0.0);
+    let _ftz = lapsteel::denormals::NoDenormals::new();
+    while t < n {
+        while k < ev.len() && (ev[k].0 * fs) as usize <= t {
+            match ev[k].1 {
+                E::On(n, v) => e.note_on(n, v, 0, &c),
+                E::Off(n) => e.note_off(n, 0, &c),
+                E::Pedal(p) => e.player.pedal(p),
+                E::Wheel(w) => e.player.set_wheel(w),
+                E::Bend(b) => e.player.set_bend(0, b, false),
+            }
+            k += 1;
+        }
+        let end = ev.get(k).map_or(n, |x| ((x.0 * fs) as usize).min(n)).max(t + 1).min(t + 64);
+        e.process(&c, &mut l[t..end], &mut r[t..end]);
+        t = end;
+        if probe && t as f64 / fs >= next {
+            eprintln!(
+                "t={:5.2} strings {} jack {:.3} V speaker {:.2} V",
+                t as f64 / fs,
+                (0..8).map(|s| format!("{:6.2}/{:.2}", e.orders[s].pitch, e.levels[s])).collect::<Vec<_>>().join(" "),
+                e.probe[0],
+                e.probe[1]
+            );
+            e.probe = [0.0; 2];
+            next += 0.1;
+        }
+    }
+    let el = start.elapsed().as_secs_f64();
+    let peak = l.iter().chain(&r).fold(0.0f32, |m, s| m.max(s.abs()));
+    let rms = (l.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / n as f64).sqrt();
+    eprintln!("{preset} [{name}]: {secs:.1}s in {el:.2}s ({:.1}x rt) peak {:.1} dBFS rms {:.1} dBFS", secs / el, 20.0 * f64::from(peak).log10(), 20.0 * rms.log10());
+    let spec = hound::WavSpec { channels: 2, sample_rate: fs as u32, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(&out, spec).expect("wav");
+    for (a, b) in l.iter().zip(&r) {
+        w.write_sample(*a).unwrap();
+        w.write_sample(*b).unwrap();
+    }
+    w.finalize().unwrap();
+}

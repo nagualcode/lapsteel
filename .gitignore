@@ -1,0 +1,6 @@
+target/
+*.DS_Store
+renders/
+__pycache__/
+# Third-party papers, patents and recordings: studied, not redistributed.
+reference/
