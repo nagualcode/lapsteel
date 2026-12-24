@@ -37,9 +37,11 @@ A Hawaiian lap steel guitar as a plug-in: eight strings, a steel bar that slides
 Rust stable (edition 2024; built with 1.97) and [truce](https://crates.io/crates/truce) 6.3, which wraps the plug-in formats, the parameters and the window. On Linux also:
 
 ```sh
-sudo apt-get install pkg-config libasound2-dev libjack-jackd2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-  libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
-  libgl1-mesa-dev libglu1-mesa-dev libfontconfig1-dev libfreetype6-dev libwayland-dev
+sudo apt-get install pkg-config libasound2-dev libjack-jackd2-dev \
+  libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+  libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-xfixes0-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libgl1-mesa-dev libglu1-mesa-dev \
+  libfontconfig1-dev libfreetype6-dev libwayland-dev
 ```
 
 ```sh
@@ -55,7 +57,8 @@ cargo truce install --vst3 --user
 cargo run --release --no-default-features --features standalone --bin kauaitar-standalone -- --qwerty-keys
 
 # No host at all: a preset and a phrase into a WAV file (usage in src/bin/render.rs)
-cargo run --release --no-default-features --bin kauaitar-render -- out.wav "factory/Islands/Koa Porch.preset" phrase 9
+cargo run --release --no-default-features --bin kauaitar-render -- \
+  out.wav "factory/Islands/Koa Porch.preset" phrase 9
 ```
 
 Always test in release mode: the engine is some fifty times slower without optimisation. `--no-default-features` leaves the plug-in formats out, which the tests do not need.
@@ -116,7 +119,7 @@ truce.toml          names and codes the hosts know the plug-in by
  └──────────────────────┘   │   level, fret,   │   └──────────▲───────────┘
                             │   held, roll …   │              │ "paint"
    host's main thread       └────────┬─────────┘   ┌──────────┴───────────┐
-   reset(): Engine::new()            └────────────►│ clock.rs, 30 × a s   │
+   reset(): Engine::new()            └────────────►│ clock.rs, 30 / s     │
    allocates everything                            └──────────────────────┘
 ```
 
@@ -145,7 +148,7 @@ The result does not depend on the host's block size (tested). A key takes effect
 `Engine::block` is one tick, and reads like the signal path:
 
 ```
-  keys ─► Player::tick ──► per string: pitch, bar speed, palm (Order); strokes that are due; strings to let go of
+  keys ─► Player::tick ──► per string: pitch, bar speed, palm; strokes that are due
                  │
                  ▼
          SteelString::tick ── what a loop needs for this pitch: delay, all-pass, shelves, gain
@@ -198,7 +201,7 @@ Measured on one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, small room on:
 Why it is fast, so that it stays fast:
 
 - **Ticks.** Every stage gets 16 samples at a time, so its state stays in registers and the compiler can vectorise. A new stage should have a `block(&mut [f32; TICK])`, not a `process(x) -> y`.
-- **`pack.rs` spells its vectors out** (`simd::F4`). The compiler does not find them there by itself; elsewhere it does. No fused multiply-add: the result is the same on Intel and ARM.
+- **`pack.rs` spells its vectors out** (`simd::F4`). The compiler does not find them there by itself; elsewhere it does. No fused multiply-add, so Intel and ARM round alike.
 - **What does not change is not computed again.** Strings are retuned only when their pitch has moved, circuits rebuilt only when a knob has, and a stage that is `is_still()` is skipped.
 - **Tables are shared** by all instances of a process.
 
@@ -227,8 +230,10 @@ egui, drawn by wgpu, in immediate mode: `kauaitar_ui` lays the whole window out 
 You do not need a host to look at it. This renders the window at fourteen sizes, with all three guitars, to `docs/` and `target/sizes/`; look at all of them after a change:
 
 ```sh
-cargo test --release --lib --no-default-features screenshot -- --ignored --test-threads=1    # Linux without a screen: xvfb-run -a
+cargo test --release --lib --no-default-features screenshot -- --ignored --test-threads=1
 ```
+
+(On Linux without a screen, `xvfb-run -a` in front of it.)
 
 ## 8. Parameters, presets, saved sessions
 
