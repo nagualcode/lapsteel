@@ -151,32 +151,36 @@ fn fit_shelves(target: impl Fn(f64) -> f64, fs: f64) -> [f64; 4] {
     let mut a = [[0.0f64; 4]; N];
     let mut b = [0.0f64; N];
     let pi = std::f64::consts::PI;
+    let corner = SHELF_HZ.map(|f| (pi * f / fs).tan());
     for (i, row) in a.iter_mut().enumerate() {
         let f = 90.0 * (13_000.0f64 / 90.0).powf(i as f64 / (N - 1) as f64);
         let t = target(f);
         let w = 1.0 / t;
         row[0] = w;
+        let at = (pi * f / fs).tan();
         for k in 0..3 {
-            let r = (pi * f / fs).tan() / (pi * SHELF_HZ[k] / fs).tan();
+            let r = at / corner[k];
             row[k + 1] = w * r * r / (1.0 + r * r);
         }
         b[i] = t * w;
     }
+    // The descent only ever needs the products of the columns: with those at
+    // hand a round costs 16 multiplications instead of 1300, and a knob that
+    // changes the strings can be turned while they are played.
+    let dot = |j: usize, k: usize| a.iter().map(|row| row[j] * row[k]).sum::<f64>();
+    let ata: [[f64; 4]; 4] = std::array::from_fn(|j| std::array::from_fn(|k| dot(j, k)));
+    let atb: [f64; 4] = std::array::from_fn(|k| a.iter().zip(&b).map(|(row, b)| row[k] * b).sum());
     let mut c = [0.0f64; 4];
     for _ in 0..400 {
+        let mut moved = 0.0f64;
         for k in 0..4 {
-            let (mut num, mut den) = (0.0, 0.0);
-            for i in 0..N {
-                let mut r = b[i];
-                for j in 0..4 {
-                    if j != k {
-                        r -= a[i][j] * c[j];
-                    }
-                }
-                num += a[i][k] * r;
-                den += a[i][k] * a[i][k];
-            }
-            c[k] = (num / den).max(0.0);
+            let rest: f64 = (0..4).filter(|&j| j != k).map(|j| ata[k][j] * c[j]).sum();
+            let new = ((atb[k] - rest) / ata[k][k]).max(0.0);
+            moved = moved.max((new - c[k]).abs());
+            c[k] = new;
+        }
+        if moved < 1e-12 {
+            break;
         }
     }
     c

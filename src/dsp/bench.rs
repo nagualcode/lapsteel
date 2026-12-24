@@ -145,6 +145,11 @@ fn speed() {
             e.process(&c, l, r);
         });
     }
+    cost("strings changed (age, pitch)", |k| {
+        if k % 64 == 0 {
+            black_box(super::strings::set(super::strings::Tuning::C6, 0.5715, 440.0, k as f64 / SECOND as f64, 0.0, FS));
+        }
+    });
     let t = Instant::now();
     black_box(Engine::new(FS / 2.0, 1));
     println!("another instance opens in {:.2} ms", 1e3 * t.elapsed().as_secs_f64());

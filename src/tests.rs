@@ -96,7 +96,7 @@ fn preset_keys_match_the_parameters() {
     assert_eq!(infos.len(), 41);
     for q in lib {
         for (k, _) in &q.values {
-            assert!(crate::ui::key_id(k).is_some(), "{}: {k}", q.name);
+            assert!(crate::ui::library::key_id(k).is_some(), "{}: {k}", q.name);
         }
     }
 }
@@ -109,7 +109,7 @@ fn a_fresh_instance_is_the_first_preset() {
     let first = &crate::presets::library()[0];
     assert_eq!(first.name, "First Light");
     for (k, v) in &first.values {
-        let id: u32 = crate::ui::key_id(k).unwrap().into();
+        let id: u32 = crate::ui::library::key_id(k).unwrap().into();
         let have = p.get_plain(id).unwrap();
         assert!((have - v).abs() < 1e-3 * v.abs().max(1.0), "{k}: {have} in the plug-in, {v} in the preset");
     }
@@ -591,7 +591,7 @@ fn pose(params: &KauaitarParams, frets: &[(usize, f32, f32)], sustain: bool) {
 fn load(params: &KauaitarParams, name: &str) {
     let preset = crate::presets::library().iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no preset {name}"));
     for (k, v) in &preset.values {
-        params.set_plain(crate::ui::key_id(k).unwrap().into(), *v);
+        params.set_plain(crate::ui::library::key_id(k).unwrap().into(), *v);
     }
 }
 
@@ -616,6 +616,9 @@ fn screenshots() {
     load(&params, "Koa Porch");
     pose(&params, &[(2, 5.0, 0.25), (3, 5.0, 0.2), (4, 5.0, 0.3)], true);
     shoot("docs/screenshot-koa.png", &params, ui::WINDOW_W, ui::WINDOW_H);
+    load(&params, "Western Swing");
+    pose(&params, &[(4, 12.0, 0.30), (5, 12.0, 0.35), (6, 11.0, 0.25)], false);
+    shoot("docs/screenshot-plank.png", &params, ui::WINDOW_W, ui::WINDOW_H);
 }
 
 /// `cargo test --release --lib screenshot_sizes -- --ignored`, then look at
@@ -625,9 +628,8 @@ fn screenshots() {
 fn screenshot_sizes() {
     std::fs::create_dir_all("target/sizes").unwrap();
     let params = Arc::new(KauaitarParams::new());
-    load(&params, "Hotel Terrace");
-    pose(&params, &[(3, 9.0, 0.30), (4, 9.0, 0.22), (5, 8.0, 0.34)], false);
-    for (name, w, h) in [
+    let guitars = ["Hotel Terrace", "Western Swing", "Koa Porch"];
+    for (i, (name, w, h)) in [
         ("default", ui::WINDOW_W, ui::WINDOW_H),
         ("small", 480, 380),
         ("laptop", 960, 560),
@@ -639,7 +641,16 @@ fn screenshot_sizes() {
         ("ipad-portrait", 820, 1180),
         ("phone-portrait", 480, 900),
         ("phone-landscape", 852, 393),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        load(&params, guitars[i % 3]);
+        match i % 3 {
+            0 => pose(&params, &[(3, 9.0, 0.30), (4, 9.0, 0.22), (5, 8.0, 0.34)], false),
+            1 => pose(&params, &[(5, 12.0, 0.40), (3, 12.0, 0.1)], false),
+            _ => pose(&params, &[(0, 7.0, 0.3), (3, 7.0, 0.2), (4, 7.0, 0.3)], true),
+        }
         shoot(&format!("target/sizes/{name}.png"), &params, w, h);
     }
     crate::ui::tests::OPEN.store(true, Ordering::Relaxed);
