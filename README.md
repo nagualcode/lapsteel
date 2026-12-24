@@ -54,6 +54,7 @@ cargo truce build --vst3 --clap            # macOS: --au2 as well
 cargo truce install --vst3 --user
 
 # Standalone; --qwerty-keys plays it from the computer keyboard
+# (on Linux only while the pointer is outside the window)
 cargo run --release --no-default-features --features standalone --bin kauaitar-standalone -- --qwerty-keys
 
 # No host at all: a preset and a phrase into a WAV file (usage in src/bin/render.rs)
