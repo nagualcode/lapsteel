@@ -511,6 +511,36 @@ fn harder_picking_is_brighter_and_sharper() {
     assert!(hard.1 > soft.1 + 1.0, "pitch {:+.1} -> {:+.1} cents", soft.1, hard.1);
 }
 
+/// Too much level is turned down, not squared off: a chord far over the
+/// ceiling keeps its waveform.
+#[test]
+fn the_ceiling_does_not_distort() {
+    let fs = 48_000.0;
+    let c = plain();
+    let run = |output: f32| {
+        let mut c = c;
+        c.output_db = output;
+        let mut e = Engine::new(fs, SERIAL);
+        for n in [57u8, 60, 64, 69] {
+            e.note_on(n, 1.0, 0, &c);
+        }
+        render(&mut e, &c, 0.6);
+        render(&mut e, &c, 0.5)
+    };
+    let (quiet, loud) = (run(-24.0), run(12.0));
+    let peak = loud.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!((0.7..0.9).contains(&peak), "not at the ceiling: {peak}");
+    // The same waveform, up to a slowly moving gain.
+    let mut worst = 0.0f32;
+    for (a, b) in quiet.chunks(960).zip(loud.chunks(960)) {
+        let ab: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+        let aa: f32 = a.iter().map(|x| x * x).sum();
+        let bb: f32 = b.iter().map(|x| x * x).sum();
+        worst = worst.max(1.0 - ab * ab / (aa * bb));
+    }
+    assert!(worst < 0.005, "distortion {:.1} dB", 10.0 * worst.log10());
+}
+
 /// Every string can be reused at any moment without a click: no sample
 /// jumps further than the pick itself makes it.
 #[test]

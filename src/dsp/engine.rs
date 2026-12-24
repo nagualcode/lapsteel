@@ -101,6 +101,9 @@ impl Default for Controls {
     }
 }
 
+/// Loudest sample that leaves the plug-in.
+const CEILING: f32 = 0.89;
+
 /// On the recorded hollow guitar the scrape sits 30–40 dB under the notes,
 /// 15–20 dB at its loudest: about 10 dB less than the electric's ridge model
 /// would send through the body.
@@ -151,6 +154,9 @@ pub struct Engine {
     pedal: Smooth,
     swell: f32,
     gain: Smooth,
+    /// Recent peak of the output, and how it forgets.
+    crest: f32,
+    k_crest: f32,
     trem_ph: f32,
     emf: [f32; TICK],
     force: [f32; TICK],
@@ -201,6 +207,8 @@ impl Engine {
             pedal: Smooth::new(1.0, k),
             swell: 1.0,
             gain: Smooth::new(1.0, (1.0 / (0.01 * host)) as f32),
+            crest: 0.0,
+            k_crest: (-1.0 / (0.4 * host)).exp() as f32,
             trem_ph: 0.0,
             emf: [0.0; TICK],
             force: [0.0; TICK],
@@ -326,6 +334,7 @@ impl Engine {
         self.levels = [0.0; NS];
         self.out = [[0.0; TICK]; 2];
         self.swell = 1.0;
+        self.crest = 0.0;
     }
 
     /// Host-rate stereo output, any length.
@@ -436,13 +445,12 @@ impl Engine {
                 }
                 AmpMode::Line => {
                     let r = if springs { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
-                    (jack + 0.9 * wet * r) * trem * 3.4
+                    (jack + 0.9 * wet * r) * trem * 2.0
                 }
             };
         }
         let gain = 10f32.powf(c.output_db / 20.0);
         let mut loud = 0.0f32;
-        let ceil = |y: f32| if y.abs() > 0.89 { y.signum() * (0.89 + 0.11 * ((y.abs() - 0.89) / 0.11).tanh()) } else { y };
         for j in 0..hosts {
             let mut x = self.dec.process(&line[j * self.factor..(j + 1) * self.factor]);
             if c.amp != AmpMode::Line {
@@ -459,8 +467,14 @@ impl Engine {
                 r += g * b;
             }
             self.gain.step(gain);
-            let l = ceil(self.dc[0].run(l) * self.gain.v);
-            let r = ceil(self.dc[1].run(r) * self.gain.v);
+            let l = self.dc[0].run(l) * self.gain.v;
+            let r = self.dc[1].run(r) * self.gain.v;
+            // A ceiling at −1 dBFS that turns the level down instead of
+            // squaring the wave off: caught at once, let go in 400 ms.
+            // Below it, nothing is touched.
+            self.crest = l.abs().max(r.abs()).max(self.crest * self.k_crest);
+            let hold = if self.crest > CEILING { CEILING / self.crest } else { 1.0 };
+            let (l, r) = (l * hold, r * hold);
             loud = loud.max(l.abs()).max(r.abs());
             self.out[0][j] = l;
             self.out[1][j] = r;

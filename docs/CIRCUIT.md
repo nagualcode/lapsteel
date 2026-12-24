@@ -110,6 +110,7 @@ One guitar, one microphone, one position. No part of the recording is in the plu
 
 - **Combo** [SCH, ART for the tube curves]: 12AX7, volume, 12AX7, 6V6 single-ended with a little feedback, cathode bias that drifts, a rectifier that sags. Leans into the octave before it breaks. Distortion products off the harmonic grid are under −70 dB [checked].
 - **Stage** [SCH]: a clean high-power amplifier shared with a sibling instrument: passive tone stack, spring reverb, optical tremolo, push-pull output.
+- **Ceiling** [DESIGN]: nothing leaves above −1 dBFS; the level is turned down, the wave is not squared off.
 - **Loudspeakers, springs, echo, room** [DESIGN], from published curves of the kind, not of a unit.
 - **Default balance** [MEASURED against]: long-term spectra of eleven steel recordings; spectral centroid of the default 850–950 Hz, theirs 750–1100 (median 940).
 
@@ -156,8 +157,8 @@ All of this is [DESIGN], on the evidence of §4.
 
 | | |
 |---|---|
-| Unit and plug-in tests | 50, with the allocation checker on (and a test that it can fail) |
-| `pluginval` 1.0.3, strictness 10, Linux | pass (VST3) |
+| Unit and plug-in tests | 51, with the allocation checker on (and a test that it can fail) |
+| `pluginval` 1.0.4, strictness 10, Linux, windows included | pass (VST3) |
 | `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
 | VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |
 | Speed, one core of a cloud x86 server, 48 kHz | 35–40× real time playing (default), 25× with the big amplifier |

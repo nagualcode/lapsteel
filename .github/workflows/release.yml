@@ -103,13 +103,13 @@ jobs:
       - name: Validate the VST3
         shell: bash
         env:
-          PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.3
+          PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
         run: |
           set -euo pipefail
           mkdir -p target/pluginval && cd target/pluginval
           case "${RUNNER_OS}" in
             macOS)   curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_macOS.zip"; unzip -oq pv.zip; pv=./pluginval.app/Contents/MacOS/pluginval ;;
-            Windows) curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Windows.zip"; unzip -oq pv.zip; pv=./pluginval.exe ;;
+            Windows) curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Windows.zip"; 7z x -y pv.zip > /dev/null; pv=./pluginval.exe ;;
             Linux)   curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Linux.zip"; unzip -oq pv.zip; pv=./pluginval ;;
           esac
           "$pv" --strictness-level 10 --skip-gui-tests --validate-in-process --validate ../bundles/Lapsteel.vst3
