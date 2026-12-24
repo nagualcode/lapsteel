@@ -292,8 +292,8 @@ Tests marked `#[ignore]` are measurements and pictures; their comments say how t
 `.github/workflows/release.yml` tests, builds, validates and packs on macOS, Windows and Linux.
 
 1. Set the version in `Cargo.toml`, build once so that `Cargo.lock` follows, commit, push.
-2. Optional rehearsal, which publishes nothing: `gh workflow run release.yml`.
-3. `git tag v1.2.3 && git push origin v1.2.3`. The tag has to match `Cargo.toml`. When all three systems are done, the release is published with one archive for each.
+2. Optional rehearsal, which publishes nothing: `gh workflow run release.yml`. The archives are attached to the run.
+3. Either `git tag v1.2.3 && git push origin v1.2.3` (the tag has to match `Cargo.toml`), or `gh workflow run release.yml -f publish=true`, which makes the tag itself. When all three systems are done, the release is published with one archive for each.
 
 Do not move a published tag; make a new patch version. The macOS files are signed ad hoc and not notarised, which is why the installer clears the quarantine flag.
 

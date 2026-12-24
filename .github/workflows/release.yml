@@ -1,9 +1,8 @@
-# Tests, builds and validates the plug-in on macOS, Windows and Linux.
+# Tests, builds, validates and packs the plug-in on macOS, Windows and Linux.
 #
-#   git tag v1.2.3 && git push origin v1.2.3     … and publishes a release.
-#   Run workflow (or gh workflow run release.yml)  the same without publishing;
-#                                                  the archives are attached
-#                                                  to the run.
+# A tag v1.2.3, or a run by hand with "publish" ticked, also makes the GitHub
+# release (the second makes the tag as well). A run by hand without it is a
+# rehearsal: the archives are attached to the run, nothing is published.
 name: release
 
 on:
@@ -13,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Create/update a GitHub release with the built artifacts"
+        description: "Publish a release (and its tag) with the archives"
         type: boolean
         default: false
 
@@ -31,7 +30,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         shell: bash
         run: |
@@ -70,7 +69,7 @@ jobs:
             standalone_bin: kauaitar-standalone
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -216,7 +215,7 @@ jobs:
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Kauaitar-${{ matrix.slug }}
           path: |
@@ -229,7 +228,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -238,9 +237,11 @@ jobs:
         run: ls -la artifacts
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.version.outputs.version }}
+          # The commit that was built, should the tag not exist yet.
+          target_commitish: ${{ github.sha }}
           name: Kauaitar v${{ needs.version.outputs.version }}
           draft: false
           make_latest: "true"
