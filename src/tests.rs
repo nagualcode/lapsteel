@@ -101,6 +101,20 @@ fn preset_keys_match_the_parameters() {
     }
 }
 
+/// A plug-in just loaded shows the name of its first preset, because it is
+/// that preset.
+#[test]
+fn a_fresh_instance_is_the_first_preset() {
+    let p = LapsteelParams::new();
+    let first = &crate::presets::library()[0];
+    assert_eq!(first.name, "First Light");
+    for (k, v) in &first.values {
+        let id: u32 = crate::ui::key_id(k).unwrap().into();
+        let have = p.get_plain(id).unwrap();
+        assert!((have - v).abs() < 1e-3 * v.abs().max(1.0), "{k}: {have} in the plug-in, {v} in the preset");
+    }
+}
+
 /// Untouched, only the amplifier's own hum and hiss.
 #[test]
 fn untouched_it_is_quiet() {

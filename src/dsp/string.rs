@@ -366,7 +366,7 @@ impl SteelString {
         let slope = f64::from(self.v2) / (s.c * s.c);
         let share = s.scale / (s.scale + 0.10) * (s.f_open / t.f0).min(1.0);
         let stretch = (0.5 * share * s.ea_over_t * slope).min(0.035);
-        let f0 = (t.f0 * (1.0 + stretch)).clamp(20.0, 0.12 * fs);
+        let f0 = (t.f0 * (1.0 + stretch)).clamp((fs / 4000.0).max(20.0), 0.12 * fs);
         self.ghost = t.ghost;
         if self.stale || self.f0 == 0.0 || (f0 / self.f0 - 1.0).abs() > 1e-7 {
             let first = self.f0 == 0.0;

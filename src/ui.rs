@@ -1352,6 +1352,103 @@ pub(crate) mod tests {
         }
     }
 
+    /// An editor context that writes into `params`, as a host would.
+    fn live(params: &Arc<LapsteelParams>) -> Ctx {
+        let (a, b, c, d) = (params.clone(), params.clone(), params.clone(), params.clone());
+        PluginContext::from_closures(
+            truce_core::editor::ClosureBridge {
+                begin_edit: Box::new(|_| {}),
+                set_param: Box::new(move |id, v| a.set_normalized(id, v)),
+                end_edit: Box::new(|_| {}),
+                request_resize: Box::new(|_, _| false),
+                get_param: Box::new(move |id| b.get_normalized(id).unwrap_or(0.5)),
+                get_param_plain: Box::new(move |id| c.get_plain(id).unwrap_or(0.0)),
+                format_param: Box::new(move |id| d.format_value(id, d.get_plain(id).unwrap_or(0.0)).unwrap_or_default()),
+                get_meter: Box::new(|_| 0.0),
+                get_state: Box::new(Vec::new),
+                set_state: Box::new(|_| {}),
+                transport: Box::new(|| None),
+            },
+            params.clone() as Arc<dyn Params>,
+        )
+        .with_params(params.clone())
+    }
+
+    /// One frame of the editor with these events.
+    fn frame(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), events: Vec<egui::Event>) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size.0, size.1))), events, focused: true, ..Default::default() };
+        let _ = egui.run_ui(input, |ui| lapsteel_ui(ui, ctx));
+    }
+
+    fn click(egui: &egui::Context, ctx: &Ctx, size: (f32, f32), at: Pos2) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+        frame(egui, ctx, size, vec![egui::Event::PointerMoved(at)]);
+        frame(egui, ctx, size, vec![button(true)]);
+        frame(egui, ctx, size, vec![button(false)]);
+        frame(egui, ctx, size, vec![]);
+    }
+
+    /// The preset list opens, loads what is touched, silences the strings
+    /// and closes; the veil closes it without loading anything.
+    #[test]
+    fn the_preset_list_answers() {
+        let params = Arc::new(LapsteelParams::new());
+        let ctx = live(&params);
+        let egui = egui::Context::default();
+        let size = (1180.0, 620.0);
+        let open = |e: &egui::Context| e.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false);
+        let infos = params.param_infos();
+        frame(&egui, &ctx, size, vec![]);
+        frame(&egui, &ctx, size, vec![]);
+        // The field in the middle of the header.
+        click(&egui, &ctx, size, pos2(590.0, 22.0));
+        assert!(open(&egui), "the list did not open");
+        // Second category, first preset: the row under the category's name.
+        let epoch = params.ui.preset_epoch.load(Ordering::Relaxed);
+        click(&egui, &ctx, size, pos2(300.0, 101.0));
+        assert!(!open(&egui), "the list stayed open");
+        assert_eq!(params.ui.preset_epoch.load(Ordering::Relaxed), epoch + 1, "strings not silenced");
+        let cur = current_preset(&ctx, &infos).expect("a preset is loaded");
+        assert_eq!(presets::library()[cur].category, "Dance Hall", "{}", presets::library()[cur].name);
+        // Next, with the arrow.
+        click(&egui, &ctx, size, pos2(825.0, 22.0));
+        assert_eq!(current_preset(&ctx, &infos), Some(cur + 1));
+        // Open again and touch the veil at the bottom.
+        click(&egui, &ctx, size, pos2(590.0, 22.0));
+        assert!(open(&egui));
+        click(&egui, &ctx, size, pos2(590.0, 600.0));
+        assert!(!open(&egui));
+        assert_eq!(current_preset(&ctx, &infos), Some(cur + 1), "the veil changed the preset");
+    }
+
+    /// Dragging a knob up raises its parameter, double-clicking restores it;
+    /// the tabs of a small window change the group.
+    #[test]
+    fn knobs_and_tabs_answer() {
+        let params = Arc::new(LapsteelParams::new());
+        let ctx = live(&params);
+        let egui = egui::Context::default();
+        let size = (480.0, 380.0);
+        frame(&egui, &ctx, size, vec![]);
+        let p = plan(Rect::from_min_size(Pos2::ZERO, vec2(size.0, size.1)));
+        let tabs = p.tabs.expect("tabs in a small window");
+        click(&egui, &ctx, size, pos2(tabs.left() + 0.875 * tabs.width(), tabs.center().y));
+        // Amp is up: its second cell is Volume.
+        let (_, r, cols) = p.groups[3];
+        let cw = (r.width() - 8.0) / cols as f32;
+        let at = pos2(r.left() + 4.0 + 1.5 * cw, r.top() + TITLE_H * p.s + 0.5 * p.row_h);
+        let before = ctx.get_param(P::Volume);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+        frame(&egui, &ctx, size, vec![egui::Event::PointerMoved(at)]);
+        frame(&egui, &ctx, size, vec![button(at, true)]);
+        for i in 1..=5 {
+            frame(&egui, &ctx, size, vec![egui::Event::PointerMoved(at - vec2(0.0, 8.0 * i as f32))]);
+        }
+        frame(&egui, &ctx, size, vec![button(at - vec2(0.0, 40.0), false)]);
+        let after = ctx.get_param(P::Volume);
+        assert!(after > before + 0.1, "volume {before} -> {after}");
+    }
+
     /// Every parameter except those shown elsewhere has a control, once.
     #[test]
     fn every_parameter_has_a_control() {

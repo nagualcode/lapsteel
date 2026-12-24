@@ -180,6 +180,8 @@ pub struct Combo {
     noise: Rng,
     hum: (f32, f32),
     rot: (f32, f32),
+    /// Volume knob as last seen, and the pot's share at that rotation.
+    pot: (f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -205,17 +207,21 @@ impl Combo {
             noise: Rng::new(0x5F1),
             hum: (1.0, 0.0),
             rot: (w.cos() as f32, w.sin() as f32),
+            pot: (-1.0, 0.0),
         }
     }
 
     /// Volts at the jack in, volts at the voice coil out.
     #[inline]
     pub fn run(&mut self, vin: f32, k: &ComboKnobs, noise: f32) -> f32 {
-        let hiss = if noise > 0.0 { self.noise.gauss() * 1.1e-5 * noise } else { 0.0 };
+        // Uniform, with the variance of the hiss: one draw per sample.
+        let hiss = if noise > 0.0 { self.noise.bi() * 1.9e-5 * noise } else { 0.0 };
         let a = self.c1.run(self.v1a.run(self.in_hp.run(vin) + hiss));
         // Volume pot, then the tone network around it.
-        let vol = audio_taper(f64::from(k.volume)) as f32;
-        let x = self.miller.run(a * vol);
+        if self.pot.0 != k.volume {
+            self.pot = (k.volume, audio_taper(f64::from(k.volume)) as f32);
+        }
+        let x = self.miller.run(a * self.pot.1);
         let low = self.tilt_lp.run(x);
         let x = low * (0.45 + 1.1 * k.bass) + (x - low) * (0.30 + 1.4 * k.treble);
         let ripple = if noise > 0.0 {

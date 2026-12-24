@@ -63,7 +63,7 @@ pub struct LapsteelParams {
     #[param(name = "Glide", group = "Bar", range = "log(0.05, 2.5)", default = 0.42, format = "fmt_time")]
     pub glide: FloatParam,
     /// How far from the note a picked note starts.
-    #[param(name = "Approach", group = "Bar", range = "linear(0, 5)", default = 0.5, format = "fmt_st")]
+    #[param(name = "Scoop", group = "Bar", range = "linear(0, 5)", default = 0.5, format = "fmt_st")]
     pub approach: FloatParam,
     #[param(name = "Vibrato", group = "Bar", range = "linear(0, 60)", default = 13.0, format = "fmt_cents")]
     pub vibrato: FloatParam,
@@ -85,7 +85,7 @@ pub struct LapsteelParams {
 
     // ---- the picks (right hand) ----------------------------------------
     /// Pick to bridge.
-    #[param(name = "Pick Position", short_name = "Position", group = "Picks", range = "linear(20, 280)", default = 115.0, format = "fmt_mm")]
+    #[param(name = "Pick Position", short_name = "Place", group = "Picks", range = "linear(20, 280)", default = 115.0, format = "fmt_mm")]
     pub pick_at: FloatParam,
     /// What touches the string: flesh, nail, plastic, steel.
     #[param(name = "Pick", group = "Picks", range = "linear(0, 1)", default = 0.68, format = "fmt_pick")]
@@ -99,7 +99,7 @@ pub struct LapsteelParams {
     #[param(name = "Strum", group = "Picks", range = "linear(0, 90)", default = 8.0, format = "fmt_ms")]
     pub strum: FloatParam,
     /// Overlapping keys struck harder than this are picked too.
-    #[param(name = "Re-pick", group = "Picks", range = "linear(0, 1)", default = 0.92, format = "fmt_repick")]
+    #[param(name = "Re-pick", group = "Picks", range = "linear(0, 1)", default = 0.8, format = "fmt_repick")]
     pub repick: FloatParam,
     /// Palm harmonics (also CC 67, the soft pedal).
     #[param(name = "Chime", group = "Picks", default = 0)]
@@ -156,7 +156,7 @@ pub struct LapsteelParams {
     #[param(name = "Room", group = "Amp", range = "linear(0, 1)", default = 0.25, unit = "%")]
     pub room: FloatParam,
     /// Hum and hiss, 100 % as built.
-    #[param(name = "Noise", group = "Amp", range = "linear(0, 1.5)", default = 0.6, unit = "%")]
+    #[param(name = "Hum", group = "Amp", range = "linear(0, 1.5)", default = 0.6, unit = "%")]
     pub noise: FloatParam,
     #[param(name = "Output", group = "Amp", range = "linear(-24, 12)", default = 0.0, unit = "dB")]
     pub output: FloatParam,

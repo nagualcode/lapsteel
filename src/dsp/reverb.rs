@@ -1,4 +1,4 @@
-//! The stage amp's spring tank (Accutronics type 4, two springs, long decay):
+//! The stage amp's spring tank (two springs, long decay):
 //! driver 12AT7 through a 500 pF coupling (thin, bright send) and a
 //! transformer that saturates when hit hard, two dispersive spring lines
 //! (cascades of stretched all-passes in a feedback delay: the "drip" is

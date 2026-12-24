@@ -11,7 +11,7 @@ crate = "lapsteel"
 category = "instrument"
 description = """
 A Hawaiian lap steel guitar, modelled from the bar down: eight strings, a \
-heavy steel bar that slides, rolls and rattles over them, picks, palm chimes, \
+heavy steel bar that slides, rolls and hums over them, picks, palm chimes, \
 a pickup or a koa body, and a small valve amplifier. It plays from any \
 MIDI keyboard and has no frets to speak of.
 """

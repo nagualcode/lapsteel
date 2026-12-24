@@ -2,7 +2,7 @@ uuid = "efd79feb-dd71-5c17-8b67-0faa20b632bb"
 name = "First Light"
 category = "Islands"
 author = "Jardim Sonoro"
-comment = "The guitar as it came: cast aluminium, C6, a small amplifier in a small room. Hold a key, press another, and it slides."
+comment = "The guitar as it came: cast aluminium, C6, a small amplifier in a small room. Hold a key, press another, and it slides; strike it hard, and it is picked as it lands."
 
 [params]
 overlap = 0
@@ -21,7 +21,7 @@ hard = 0.68
 touch = 0.5
 block = 0.11
 strum = 8.0
-repick = 0.92
+repick = 0.8
 chime = 0
 build = 0
 tuning = 0
@@ -45,4 +45,4 @@ echo = 0.0
 echo_time = 0.14
 room = 0.25
 noise = 0.6
-output = 1.5
+output = 0.0

@@ -1,5 +1,5 @@
 //! The big stage amplifier (AA270 schematic, vibrato channel: the one with
-//! reverb and tremolo), as modelled for Velvet73 and shared with it. Clean
+//! reverb and tremolo), shared with a sibling instrument. Clean
 //! headroom for days, which is why steel players bought them.
 //!
 //! V2A 7025 (100k / 1.5k bypassed, 68k‖68k input) → TMB tone stack
@@ -19,7 +19,7 @@ use super::{HighPass, LowPass, Rng, tanh_fast};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct AmpKnobs {
-    /// Fender numbers 1..10 mapped to 0..1 rotation.
+    /// Panel numbers 1..10 mapped to 0..1 rotation.
     pub volume: f32,
     pub treble: f32,
     pub middle: f32,
@@ -70,7 +70,7 @@ impl ToneStack {
     }
 }
 
-/// Fender "Vibrato": a phase-shift oscillator lighting a neon lamp that
+/// The "vibrato" that is a tremolo: a phase-shift oscillator lighting a neon lamp that
 /// faces an LDR shunting the signal. The neon only strikes above a
 /// threshold and the CdS cell follows light quickly, darkness slowly:
 /// a choppy, asymmetric throb, not a sine.
@@ -223,7 +223,7 @@ impl Power {
     }
 }
 
-pub struct Twin {
+pub struct StageAmp {
     in_hp: HighPass,
     v2a: Stage,
     ts: ToneStack,
@@ -240,7 +240,7 @@ pub struct Twin {
     knobs: Option<AmpKnobs>,
 }
 
-impl Twin {
+impl StageAmp {
     pub fn new(fs: f64) -> Self {
         Self {
             in_hp: HighPass::new(8.0, fs),
@@ -317,7 +317,7 @@ mod bench {
         let fs = 96_000.0;
         let n = 96_000 * 4;
         let k = AmpKnobs { volume: 0.4, treble: 0.5, middle: 0.4, bass: 0.45, bright: false, reverb: 0.22, speed: 0.4, intensity: 0.0 };
-        let mut t = Twin::new(fs);
+        let mut t = StageAmp::new(fs);
         t.set(&k);
         let x: Vec<f32> = (0..n).map(|i| 0.1 * (i as f32 * 0.01).sin()).collect();
         let s = std::time::Instant::now();
@@ -325,7 +325,7 @@ mod bench {
         for &v in &x {
             acc += t.run(v, 1.0);
         }
-        println!("twin: {:.1} ms per s (acc {acc})", s.elapsed().as_secs_f64() * 1000.0 / 4.0);
+        println!("stage amp: {:.1} ms per s (acc {acc})", s.elapsed().as_secs_f64() * 1000.0 / 4.0);
         let mut tank = Tank::new(fs);
         let s = std::time::Instant::now();
         for &v in &x {

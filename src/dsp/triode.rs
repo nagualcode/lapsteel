@@ -110,7 +110,7 @@ mod tests {
 
     /// A 7025 with 100k/1.5k bypassed: gain ≈ 55–65, plate at ~200 V.
     #[test]
-    fn preamp_stage_has_fender_gain() {
+    fn a_preamp_stage_has_the_textbook_gain() {
         let s = Stage::new(T12AX7, 320.0, 100e3, 1500.0, 34e3, 10.0);
         let g = s.gain();
         assert!((-70.0..-45.0).contains(&g), "gain {g}");

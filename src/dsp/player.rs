@@ -10,8 +10,12 @@ use super::bar::{M_PER_CENT, Path, shift, slide_time};
 use super::string::Stroke;
 use super::{NS, Rng, Smooth};
 
-/// Keys that land within this time of each other are one gesture (a chord).
-const CHORD_S: f32 = 0.045;
+/// Keys that land within this time of the first are one gesture (a chord).
+/// Out of silence there is no doubt about it and sloppy hands are forgiven;
+/// over a string that is already held, a second key so soon after the first
+/// may just as well be a quick run, and the window is shorter.
+const CHORD_S: f32 = 0.060;
+const CHORD_HELD_S: f32 = 0.030;
 /// After this long at rest the hand has left the strings; the next note is
 /// approached from below.
 const PHRASE_S: f32 = 2.5;
@@ -119,6 +123,8 @@ pub struct Player {
     n_riders: usize,
     /// Where each held string stood when the gesture began.
     stood: [Option<f32>; NS],
+    /// Some string was held when the gesture began.
+    over_held: bool,
     sustain: bool,
     chime_pedal: bool,
     wheel: f32,
@@ -177,6 +183,7 @@ impl Player {
             riders: [(0, 0, 0.0); NS],
             n_riders: 0,
             stood: [None; NS],
+            over_held: false,
             sustain: false,
             chime_pedal: false,
             wheel: 0.0,
@@ -463,7 +470,7 @@ impl Player {
     }
 
     pub fn note_on(&mut self, key: u8, vel: f32, chan: u8, k: &Hands) {
-        if self.gesture_age > CHORD_S {
+        if self.gesture_age > if self.over_held { CHORD_HELD_S } else { CHORD_S } {
             self.gesture_age = 0.0;
             self.in_gesture = 0;
             self.n_riders = 0;
@@ -472,6 +479,7 @@ impl Player {
                 f.rider = false;
                 self.stood[s] = (s < self.n && f.state == State::Ringing && f.n > 0).then(|| f.path.target());
             }
+            self.over_held = self.stood.iter().any(Option::is_some);
         }
         let pitch = f32::from(key);
         if k.overlap == Overlap::Slide && self.ride(key, chan, vel, k) {
@@ -798,6 +806,29 @@ mod tests {
                 assert!((o[*s].pitch - f32::from(low[i] + up)).abs() < 1e-3);
             }
         }
+    }
+
+    /// A chord out of silence may be rolled by up to 60 ms; a quick run over
+    /// a held key is a run, not a chord.
+    #[test]
+    fn sloppy_chords_and_quick_runs() {
+        let k = hands();
+        let mut p = player();
+        let mut strokes = 0;
+        for n in [60, 64, 67] {
+            p.note_on(n, 0.7, 0, &k);
+            strokes += run(&mut p, &k, 0.025).1;
+        }
+        assert_eq!(strokes, 3, "a rolled chord is three picks");
+        let mut p = player();
+        p.note_on(60, 0.7, 0, &k);
+        run(&mut p, &k, 0.3);
+        let s = p.string_of(60);
+        for n in [62, 64, 65, 67] {
+            p.note_on(n, 0.7, 0, &k);
+            assert_eq!(run(&mut p, &k, 0.04).1, 0, "a run is not picked");
+        }
+        assert_eq!(p.string_of(67), s);
     }
 
     /// Two keys over a held four-note chord take the two strings that have

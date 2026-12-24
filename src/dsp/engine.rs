@@ -10,7 +10,7 @@ use super::player::{Hands, Order, Overlap, Player};
 use super::resample::{Decimator, factor_for};
 use super::reverb::Tank;
 use super::room::Room;
-use super::stage_amp::{AmpKnobs, Twin};
+use super::stage_amp::{AmpKnobs, StageAmp};
 use super::string::{Outs, SteelString, Touch};
 use super::strings::{Tuning, set as string_set};
 use super::{HighPass, NS, Smooth, TICK, midi_hz};
@@ -63,7 +63,7 @@ impl Default for Controls {
         Self {
             hands: Hands {
                 overlap: Overlap::Slide,
-                repick: 0.92,
+                repick: 0.8,
                 glide: 0.42,
                 approach: 0.5,
                 vib: 13.0,
@@ -107,7 +107,7 @@ impl Default for Controls {
 const KOA_NOISE: f32 = 0.32;
 /// Airborne part of the scrape, against the part that goes through the
 /// bridge.
-const SCRAPE: f32 = 1.2;
+const SCRAPE: f32 = 0.5;
 
 /// A note that falls on one of the body's two strong modes is louder and
 /// shorter: the top takes its energy. Extra loss, nepers per period
@@ -142,7 +142,7 @@ pub struct Engine {
     air_ring: super::Biquad,
     combo: Combo,
     tank: Tank,
-    twin: Twin,
+    stage: StageAmp,
     dec: Decimator,
     cab: Cab,
     echo: Echo,
@@ -192,7 +192,7 @@ impl Engine {
             air_ring: super::Biquad::new(super::Bq::Peak(9.0), 2900.0, 2.0, fs),
             combo: Combo::new(fs),
             tank: Tank::new(fs),
-            twin: Twin::new(fs),
+            stage: StageAmp::new(fs),
             dec: Decimator::new(factor),
             cab: Cab::new(host),
             echo: Echo::new(host),
@@ -214,7 +214,7 @@ impl Engine {
             probe: [0.0; 2],
             orders: [Order::default(); NS],
         };
-        e.twin.set(&c.knobs);
+        e.stage.set(&c.knobs);
         e.fit_out(&c);
         e
     }
@@ -315,7 +315,7 @@ impl Engine {
         self.air_ring.clear();
         self.combo.clear();
         self.tank.clear();
-        self.twin.clear();
+        self.stage.clear();
         self.dec.reset();
         self.cab.clear();
         self.echo.clear();
@@ -393,19 +393,21 @@ impl Engine {
             st.run(TICK, &mut Outs { emf: &mut self.emf, force: &mut self.force, air: &mut self.air });
             self.levels[s] = st.level * 1000.0;
         }
-        self.twin.set(&c.knobs);
+        self.stage.set(&c.knobs);
         self.cab.set(if c.amp == AmpMode::Stage { CabBox::TwoTwelve } else { CabBox::Eight }, c.mic);
         let combo = ComboKnobs { volume: c.knobs.volume, treble: c.knobs.treble, bass: c.knobs.bass };
         let koa = c.build == Build::Koa;
         let k_swell = if c.swell > 0.002 { dt / TICK as f32 / c.swell } else { 1.0 };
         let wet = super::audio_taper(f64::from(c.knobs.reverb)) as f32;
+        // The springs rest when nothing has moved them for a while.
+        let springs = wet > 0.0 && (any || self.tank.energy > 1e-8);
         // Tremolo for the amplifiers that do not bring their own.
         let trem_hz = 1.2 + 8.3 * c.knobs.speed * c.knobs.speed;
         let mut line = [0.0f32; TICK];
         for i in 0..TICK {
             let src = if koa {
                 let scrape = self.air_ring.run(self.air_hp.run(self.air[i]));
-                0.042 * self.body.run(self.force[i]) + c.bar_noise * SCRAPE * scrape
+                0.018 * self.body.run(self.force[i]) + c.bar_noise * SCRAPE * scrape
             } else {
                 self.circuit.run(self.emf[i] * EMF)
             };
@@ -423,18 +425,18 @@ impl Engine {
                 trem = 1.0 - 0.62 * c.knobs.intensity * (0.5 - 0.5 * (std::f32::consts::TAU * self.trem_ph).cos());
             }
             line[i] = match c.amp {
-                AmpMode::Stage => self.twin.run(jack, c.noise) * (1.0 / 20.0),
+                AmpMode::Stage => self.stage.run(jack, c.noise) * (1.0 / 20.0),
                 AmpMode::Combo => {
                     // A spring unit in front of the little amp, as they were
                     // sold; it is played through the same valves.
-                    let r = if wet > 0.0 { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
+                    let r = if springs { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
                     let v = self.combo.run((jack + 0.8 * wet * r) * trem, &combo, c.noise);
                     self.probe[1] = self.probe[1].max(v.abs());
-                    v * (1.0 / 11.0)
+                    v * (1.0 / 9.3)
                 }
                 AmpMode::Line => {
-                    let r = if wet > 0.0 { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
-                    (jack + 0.9 * wet * r) * trem * 2.6
+                    let r = if springs { self.tank.run(jack * 60.0) * (1.0 / 60.0) } else { 0.0 };
+                    (jack + 0.9 * wet * r) * trem * 3.4
                 }
             };
         }
