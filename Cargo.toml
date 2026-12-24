@@ -1,6 +1,6 @@
 [package]
 name = "kauaitar"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Kauaitar: a Hawaiian lap steel guitar modelled from the bar down"
 authors = ["Jardim Sonoro", "nagualcode"]
@@ -45,9 +45,17 @@ truce-test = { version = "6.3" }
 
 [profile.release]
 opt-level = 3
+# "fat" was tried: no faster, five times as long to build.
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Release speed, with the checks of a debug build: `cargo test --profile checked`.
+[profile.checked]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+strip = false
 
 [profile.shell]
 inherits = "release"

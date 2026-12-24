@@ -1,3 +1,9 @@
+# Tests, builds and validates the plug-in on macOS, Windows and Linux.
+#
+#   git tag v1.2.3 && git push origin v1.2.3     … and publishes a release.
+#   Run workflow (or gh workflow run release.yml)  the same without publishing;
+#                                                  the archives are attached
+#                                                  to the run.
 name: release
 
 on:
@@ -29,10 +35,12 @@ jobs:
       - id: v
         shell: bash
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/v}"
-          else
-            version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          # The plug-in reports the version of Cargo.toml to its host: a tag
+          # that says something else is a mistake.
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "${version}" ]]; then
+            echo "Tag ${GITHUB_REF#refs/tags/} but Cargo.toml says ${version}" >&2
+            exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${version}"
@@ -94,6 +102,11 @@ jobs:
       - name: Run tests
         shell: bash
         run: cargo test --release --lib --no-default-features --features rt-paranoid --locked
+
+      # Same tests, but a sum that overflows stops them.
+      - name: Run tests with a debug build's checks
+        if: runner.os == 'Linux'
+        run: cargo test --profile checked --lib --no-default-features --features rt-paranoid --locked
 
       - name: Build plugin bundles
         shell: bash
@@ -158,9 +171,9 @@ jobs:
 
           cp README.md LICENSE "$stage/"
           mkdir -p "$stage/docs"
-          cp docs/CIRCUIT.md docs/screenshot.png docs/screenshot-koa.png "$stage/docs/"
+          cp docs/*.md docs/*.png "$stage/docs/"
           mkdir -p "$stage/assets"
-          cp assets/kauaitar-caps-OFL.txt "$stage/assets/"
+          cp assets/kauaitar-hand-OFL.txt "$stage/assets/"
           if [ "${RUNNER_OS}" = "macOS" ]; then
             cp install.sh uninstall.sh "$stage/"
             chmod +x "$stage/install.sh" "$stage/uninstall.sh"
@@ -230,7 +243,16 @@ jobs:
           tag_name: v${{ needs.version.outputs.version }}
           name: Kauaitar v${{ needs.version.outputs.version }}
           draft: false
+          make_latest: "true"
           generate_release_notes: true
+          body: |
+            | System | File | Inside |
+            |---|---|---|
+            | macOS (Apple Silicon) | `Kauaitar-macOS-arm64-v${{ needs.version.outputs.version }}.zip` | Audio Unit, VST3, CLAP, standalone, `install.sh` |
+            | Windows (x86_64) | `Kauaitar-Windows-x86_64-v${{ needs.version.outputs.version }}.zip` | VST3, CLAP, standalone |
+            | Linux (x86_64) | `Kauaitar-Linux-x86_64-v${{ needs.version.outputs.version }}.tar.gz` | VST3, CLAP, standalone |
+
+            Where to put them, and how to play them: [the manual](https://github.com/${{ github.repository }}/blob/v${{ needs.version.outputs.version }}/docs/MANUAL.md#installing). The macOS files are signed ad hoc, not notarised.
           files: |
             artifacts/*.zip
             artifacts/*.tar.gz

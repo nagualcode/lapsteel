@@ -554,10 +554,10 @@ fn reusing_a_string_does_not_click() {
     c.hands.block = 3.0;
     let mut e = Engine::new(fs, SERIAL);
     let mut out = Vec::new();
-    for k in 0..40u8 {
-        e.note_on(48 + (k * 7) % 30, 0.7, 0, &c);
+    for key in (0..40u32).map(|k| 48 + (k * 7 % 30) as u8) {
+        e.note_on(key, 0.7, 0, &c);
         out.extend(render(&mut e, &c, 0.031));
-        e.note_off(48 + (k * 7) % 30, 0, &c);
+        e.note_off(key, 0, &c);
         out.extend(render(&mut e, &c, 0.013));
     }
     let step = out.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));

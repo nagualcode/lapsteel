@@ -1,6 +1,6 @@
 # Kauaitar: the engineering record
 
-How the instrument is built, where every number comes from, and what is missing.
+What is modelled, where every number comes from, and what is missing. How the code is laid out is in the [README](../README.md).
 
 Evidence tags:
 
@@ -30,7 +30,7 @@ MIDI → player (§9) ─ bar positions, strokes, palm ─┐
      volume pedal → springs → amplifier → loudspeaker, mic → echo → room (§8)
 ```
 
-Internal rate 88.2–96 kHz (2× the host at 44.1/48 kHz, 1× above). Controls move in ticks of 16 samples.
+Internal rate: twice the host's at 44.1 and 48 kHz, the host's own above. Controls move in ticks of 16 samples.
 
 ## 2. The strings
 
@@ -74,10 +74,10 @@ The hollow guitar takes a further 0.018 dB per period, from the 78 rpm record (7
 The bar is a moving end of the string, not a pitch parameter.
 
 - **What moving does to the wave.** The loop is read with a delay D that changes, and the wave that returns is scaled by (1 − dD/dt), the Doppler factor. For velocity waves that keeps the displacement of every partial while the string shortens, so energy goes as 1/L: the adiabatic invariant E/f of a real string. No level is corrected by hand.
-- **How a hand moves it** [MEASURED]: a slide is a minimum-jerk movement *in pitch* (7 cents rms off the ideal curve over eleven semitones). Duration ∝ interval^0.41: 0.33 s for a semitone, 0.88–1.02 s for an octave. Blues playing on another recording is far quicker (3.7 semitones in 0.08 s, overshooting by 1.7); GLIDE and LOOSE cover that. All strings of one gesture take the time of the longest slide, because there is one bar.
+- **How a hand moves it** [MEASURED]: a slide is a minimum-jerk movement *in pitch* (7 cents rms off the ideal curve over eleven semitones). Duration ∝ interval^0.41: 0.33 s for a semitone, 0.88–1.02 s for an octave. Blues playing on another recording is far quicker (3.7 semitones in 0.08 s, overshooting by 1.7); Glide and Loose cover that. All strings of one gesture take the time of the longest slide, because there is one bar.
 - **Vibrato** [MEASURED]: 4.3–5.9 Hz, ±9–13 cents at fret 12 and ±17–21 at fret 22.7, i.e. constant bar travel (±2 mm); it starts about 0.3 s after the note arrives. On the 78 rpm record ±13–20 cents. Teaching material asks for it to be centred on the note [ART], and it is.
 - **Bar noise**: the bar drops w²/8R between two windings (w: winding pitch, R = 10 mm); that ridge, read at bar speed, moves the end of the string. Winding densities 2000–3800 per metre are those Smith measured, who also found a pulse per winding the most realistic noise [ART]. Level [MEASURED]: −25…−36 dB under a chord during a slide. The model, heard through the same response as the recording, gives −28 dB with one constant of 0.8 against pure geometry. On the recorded hollow guitar it is 30–40 dB down; the model's is reduced by 10 dB there. A hand goes lighter over a dying string [DESIGN].
-- **Behind the bar**: up to 10 % of the wave gets past into the rest of the string and back, with opposite signs so that the pair can trade energy but never make any. Players damp it (Bhanuprakash et al. [ART]); GHOST undoes that.
+- **Behind the bar**: up to 10 % of the wave gets past into the rest of the string and back, with opposite signs so that the pair can trade energy but never make any. Players damp it (Bhanuprakash et al. [ART]); Ghost undoes that.
 
 ## 5. The right hand
 
@@ -122,7 +122,7 @@ All of this is [DESIGN], on the evidence of §4.
 - Keys within 60 ms of the first are a chord. Over a string already held, the window is 30 ms, because there it may be a quick run.
 - A key over held ones slides a string. The keys of one gesture are matched to the held strings again as each arrives: no crossings, least total travel, nothing further than an octave (a key beyond that is picked on another string). The first milliseconds of a minimum-jerk slide are too slow for the change of mind to be heard.
 - Releasing the last key of a string drops the palm on it; releasing the newer of two slides back.
-- A string needed elsewhere is stopped when the bar lifts, with a 1.2 ms fade, and then picked.
+- A string needed elsewhere is stopped when the bar lifts, with a 1.2 ms fade, and then picked: at once, or when its turn in the strum comes.
 
 ## 10. What is not in it
 
@@ -153,16 +153,60 @@ All of this is [DESIGN], on the evidence of §4.
 
 **Makers' data**: C6 string sets and unit weights; a replica of the wide-magnet pickup.
 
-## 12. What was tested, and what was not
+## 12. Arithmetic
+
+Version 0.2.0 computes the same model in another order: sixteen samples at a time, two to four strings side by side in the vector unit, tables shared between instances. It was to cost less and to sound the same. "The same" was checked by subtraction.
+
+**The reference.** Rendering a phrase with the first version and with the new one and subtracting showed more than rounding in places, and each time the first version was the one that was off (table below). So the reference is the first version's own formulas with those errors taken out: double precision where rounding mattered, and a solver that is allowed sixty steps. As a control, moving the guitar's tone knob from 10.0 to 9.99 leaves a rest of −69.5 dB.
+
+| Rest after subtraction, relative to the music | |
+|---|---|
+| all 21 presets, a phrase each | −78.5 dB (Koa Porch, Bottleneck Cousin) to −102 dB (Shellac) |
+| 35 more cases: other phrases, wheel, sustain, chimes, tremolo, echo, swell; 44.1 to 192 kHz | −70.7 dB (koa body at 192 kHz) to −100 dB |
+
+**Against the first version as it was**: in third-octave bands within 60 dB of the loudest, the largest difference in any of the 56 cases is 0.16 dB (Slow Comet, whose echo now has the right length), in the median case 0.006 dB. Overall level within 0.03 dB.
+
+What was wrong in the first version, and no longer is:
+
+| | How much |
+|---|---|
+| The solver of the big amplifier's output stage stopped two steps short on hard attacks | up to −43 dBFS for a few samples (Sunday Fire). Now within −95 dB of the solution |
+| Rounding in the loudspeaker's lowest filters | a rumble 85 dB under the music at 48 kHz, 62 dB at 192 kHz |
+| The echo's clock crept, and its time landed up to three samples short | 65 µs |
+| The tremolo ran off speed | 0.05 % |
+| At 192 kHz, no string could go below 48 Hz | now 24 Hz, as at other rates |
+| A chord that takes a string which is still ringing, and strums, cut it off instead of letting it fade | a click at −59 dBFS above 9 kHz; now −73 dBFS, which is the string |
+
+**Cost**, one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, times faster than real time, best of five:
+
+| | First version | Now | |
+|---|---|---|---|
+| First Light, chords | 35 | 83 | × 2.3 |
+| First Light, a phrase | 48 | 116 | × 2.4 |
+| First Light, nothing played, Hum on | 97 | 259 | × 2.7 |
+| Western Swing, chords (big amplifier) | 28 | 76 | × 2.8 |
+| Last Waltz Home, chords (big amplifier) | 27 | 76 | × 2.8 |
+| Koa Porch, chords | 51 | 109 | × 2.1 |
+| Straight In, chords (no amplifier) | 61 | 133 | × 2.2 |
+| All eight strings | 27 | 64 | × 2.4 |
+
+| Memory per engine, 48 kHz | First version | Now |
+|---|---|---|
+| as it opens | 701 KB | 451 KB |
+| with the echo on | 883 KB | 565 KB |
+
+The editor used to paint 67 times a second whatever happened. It paints 30 times a second while something sounds, and less than once a second when nothing does.
+
+## 13. What was tested, and what was not
 
 | | |
 |---|---|
-| Unit and plug-in tests | 51, with the allocation checker on (and a test that it can fail) |
+| Unit and plug-in tests | 58, with the allocation checker on (and a test that it can fail); once more with overflow checks |
 | `pluginval` 1.0.4, strictness 10, Linux, with its editor tests | pass (VST3) |
 | `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
 | VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |
-| Speed, one core of a cloud x86 server, 48 kHz | 35–40× real time playing (default), 25× with the big amplifier |
 | macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10, editor tests skipped; `auval -strict` on the Audio Unit |
+| Speed on ARM, or on any desktop computer | **not measured** |
 | Any DAW | **not tested** |
 | MPE and MIDI 2.0 with a real controller | **not tested** |
 | Ears | **not tested** |

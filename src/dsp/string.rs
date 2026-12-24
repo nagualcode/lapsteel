@@ -584,9 +584,9 @@ impl SteelString {
             let mask = self.back.len() - 1;
             let at = self.bw & mask;
             let from = self.w.wrapping_sub(self.half) & self.mask;
+            let far = self.bw.wrapping_sub(self.back_len) & mask;
             for j in 0..TICK / 4 {
-                let far = self.bw.wrapping_sub(self.back_len) + 4 * j;
-                let r = F4::new([0, 1, 2, 3].map(|i| self.back[(far + i) & mask]));
+                let r = F4::new([0, 1, 2, 3].map(|i| self.back[(far + 4 * j + i) & mask]));
                 let r = self.dull.four(&mut self.back_lp, k(0.55) * r);
                 let c = &self.buf[from + 4 * j..from + 4 * j + 4];
                 let bar = F4::pairs(&c[0], &c[1]).firsts(F4::pairs(&c[2], &c[3]));

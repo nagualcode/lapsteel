@@ -648,7 +648,7 @@ fn several(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, d: Rect, cap: Rect, accen
                 }
             }
             pt.circle_filled(thrown, 1.25 * b, t.solid);
-            ball(pt, k, first, b, held(0) || hot_name[0] || hot_name[1], amount < 0.002);
+            ball(pt, k, first, b, held(0) || hot_name[0] || hot_name[1], false);
         }
         _ => {}
     }
@@ -770,6 +770,8 @@ fn choice(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color3
     let cur = enum_index(ctx, id, 3);
     let w = cell.width() / 3.0;
     let name_h = (17.0 * k.s).max(16.0);
+    // One size for all three names: the one that fits the widest.
+    let size = names.iter().map(|n| fit(ui.painter(), n, k.strong(15.0), w - 2.0).size).fold(f32::MAX, f32::min);
     for (i, name) in names.iter().enumerate() {
         let r = Rect::from_min_size(pos2(cell.left() + i as f32 * w, cell.top()), vec2(w, cell.height()));
         let resp = ui.interact(r, key.with(i), Sense::click());
@@ -782,7 +784,7 @@ fn choice(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color3
         let d = Rect::from_min_max(r.min + vec2(3.0, 3.0), pos2(r.right() - 3.0, r.bottom() - name_h - 3.0));
         let (body, trim) = if on { (accent, g.solid) } else { (if resp.hovered() { g.faint } else { mix(g.wash, g.faint, 0.55) }, g.wash) };
         if it.kind == Kind::Guitars { guitar(pt, d, i, body, trim, k.line()) } else { amplifier(pt, d, i, body, trim, k.line()) }
-        let font = fit(pt, name, if on { k.strong(15.0) } else { k.name(15.0) }, w - 2.0);
+        let font = egui::FontId { size, ..if on { k.strong(15.0) } else { k.name(15.0) } };
         text(pt, k, pos2(r.center().x, r.bottom() - 1.0), Align2::CENTER_BOTTOM, name, font, if on || resp.hovered() { g.ink } else { g.dim }, w - 2.0);
     }
 }

@@ -1,183 +1,307 @@
-# Lapsteel
+# Kauaitar
 
-*A guitar with no frets and no left-hand fingering, played flat on the knees with a heavy steel bar. It weeps because you move.*
+A Hawaiian lap steel guitar as a plug-in: eight strings, a steel bar that slides along them, a pickup or a koa body, and a small valve amplifier, all computed while you play. No samples. AU, VST3, CLAP and standalone, for macOS (Apple Silicon), Windows and Linux (x86_64).
 
 <a class="bmc" href="https://buymeacoffee.com/jardimsonoro" rel="noopener">
     <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" width="217" height="60" loading="lazy">
 </a>
 
-AU · VST3 · CLAP · standalone. macOS (Apple Silicon), Windows and Linux (x86_64).
+![Kauaitar](docs/screenshot.png)
 
-![Lapsteel](docs/screenshot.png)
+**This file is for whoever maintains the code.** Elsewhere:
 
-## What is it, exactly?
-
-The Hawaiian steel guitar, computed while you play it. There are no samples in here. There are eight strings, and each one is a wave running back and forth between a bridge and a steel bar. When the bar moves, the string gets shorter with the wave still in it. That is the slide. It is not a pitch bend; nothing is bent, there is simply less guitar.
-
-Around that: picks of flesh, nail, plastic or steel that pull a string a millimetre or two and let go of it; a palm that stops it, or touches the middle of it and leaves only the chime; the hum of the bar over the windings of the low strings; a magnet and a coil four and a half centimetres from the bridge, or a hollow koa box and a microphone; a five-watt amplifier of the sort that was sold in the same case, or a large clean one for when the drummer arrives.
-
-Most of the work went into the hand, though. A lap steel is a string and a person, and the person is the difficult part. So we took recordings of real ones and measured the person: how long an octave takes when nobody is in a hurry (0.9 seconds; a semitone takes a third of one), the curve the hand follows on the way, when the vibrato starts, how fast it is and how far it goes. Your keyboard sends the notes. The hand is included, and so is a control for how good an evening it is having.
-
-What was measured, what was taken from books and patents, and what we made up is written down, line by line, in [docs/CIRCUIT.md](docs/CIRCUIT.md).
-
-## Installing
-
-Archives are on the [releases page](https://github.com/nagualcode/lapsteel/releases). If the page is empty, the varnish is still drying: see *Building from source*.
-
-| System | What to do |
+| | |
 |---|---|
-| macOS | Unzip, run `./install.sh` (or copy `Lapsteel.component` / `.vst3` / `.clap` into `~/Library/Audio/Plug-Ins/…`). If macOS objects to an unsigned stranger: `xattr -cr ~/Library/Audio/Plug-Ins/Components/Lapsteel.component` |
-| Windows | Copy `Lapsteel.vst3` to `C:\Program Files\Common Files\VST3` and/or `Lapsteel.clap` to `C:\Program Files\Common Files\CLAP` |
-| Linux | Copy `Lapsteel.vst3` to `~/.vst3` and/or `Lapsteel.clap` to `~/.clap` |
+| Installing it, playing it, every control | [docs/MANUAL.md](docs/MANUAL.md) |
+| Where each number comes from, what was measured, what was not | [docs/CIRCUIT.md](docs/CIRCUIT.md) |
+| What is missing | [ROADMAP.md](ROADMAP.md) |
+| Binaries | [Releases](https://github.com/nagualcode/lapsteel/releases) |
 
-In Ableton Live it appears under Plug-ins → Jardim Sonoro → Lapsteel. There is also a standalone application, for verandas.
+## Contents
 
-## First light (in five minutes)
+1. [Build, test, run](#1-build-test-run)
+2. [What is where](#2-what-is-where)
+3. [Threads](#3-threads)
+4. [From MIDI to sound](#4-from-midi-to-sound)
+5. [The stages](#5-the-stages)
+6. [Speed and memory](#6-speed-and-memory)
+7. [The editor](#7-the-editor)
+8. [Parameters, presets, saved sessions](#8-parameters-presets-saved-sessions)
+9. [How to …](#9-how-to-)
+10. [Tests and gates](#10-tests-and-gates)
+11. [Releases](#11-releases)
+12. [Sharp edges](#12-sharp-edges)
 
-1. Load it. You get **First Light**: cast aluminium, C6 tuning, small amplifier, small room, clear night.
-2. Press a C and keep it down. After a third of a second the hand starts to rock. That is vibrato, not nerves.
-3. Without letting go, press the G above it. Nothing is picked; the string slides there. Let go of the G and it slides back to the C you are still holding.
-4. Do it again, harder. Above velocity 102 the string is picked as it lands.
-5. Press a chord, hold it, press another chord on top. Every string goes to its nearest new note without crossing its neighbour, the way a straight bar would take them.
-6. Let go. A palm comes down. **Block** decides how politely.
-7. Push the mod wheel. The hand gets emotional. The pitch wheel leans the whole bar.
-8. Hold the soft pedal (CC 67) and play. Those are palm harmonics, which steel players call chimes.
-9. Set **Guitar** to **Koa**. It gets late in the afternoon.
+## 1. Build, test, run
 
-## The picture
+Rust stable (edition 2024; built with 1.97) and [truce](https://crates.io/crates/truce) 6.3, which wraps the plug-in formats, the parameters and the window. On Linux also:
 
-You are looking across the strings at the bay, bass strings nearest, as the player sees them.
-
-- **The moon is the bar.** It stands over the fret, and its light falls on each string where that string is stopped. Ask for a chord no straight bar could hold and the path of light bends. A real one would not. Do not try it with a real one.
-- **A string that sounds is a wave** between the light and the shore. Its size is the motion over the pickup.
-- **A drop in the water** is a pick, at the pick position.
-- **The boats** are the fret markers: 3, 5, 7, 9, 12, 15, 17, 19, 21, 24.
-- **The hour** is the guitar: night for the aluminium one, dusk for the plank, late sun for koa.
-
-![Koa](docs/screenshot-koa.png)
-
-## The panel, explained
-
-Drag a knob up or down, hold Shift for small print, double-click for the default. The window takes any size; small ones show one group at a time.
-
-**Bar** (moonlight): the left hand.
-
-| Control | What it does |
-|---|---|
-| Overlap | **Slide**: a key pressed over a held one takes the nearest ringing string along, up to an octave; further than that it is picked on a string of its own, so a bass note held under a melody stays where it is. **Pick**: every key gets a string and a pick of its own. |
-| Glide | Time for an octave. Shorter slides take less, by the law we measured, not in proportion. |
-| Vibrato, Rate, Delay | Width in cents either side at the twelfth fret, speed, and how long the hand waits. The bar's travel is what is constant, so the same hand sounds wider up the neck. |
-| Scoop | How far from the note a picked note starts. Out of silence it comes from below. |
-| Bend | Range of the pitch wheel, 1 to 12 semitones. |
-| Noise | The bar over the windings. 100% is as recorded. |
-| Ghost | The string has another end, behind the bar. Players keep a finger on it. This lifts the finger. |
-| Loose | Intonation, timing, overshoot. 0 is a machine, 100% a long evening. |
-| MPE | One channel per note: bend, pressure (vibrato) and CC 74 (pick position) for each. |
-
-**Picks** (hibiscus): the right hand.
-
-| Control | What it does |
-|---|---|
-| Place | Pick to bridge, in millimetres. Close is thin and bright, far is round. |
-| Pick | Flesh, nail, plastic, steel. |
-| Touch | How much velocity matters, for loudness and for brightness. |
-| Block | How long a released string takes to die under the palm. Up at 3 s the palm has gone for a drink. |
-| Strum | Time between the strings of a chord. |
-| Re-pick | Overlapping keys struck harder than this are picked too. All the way up: never. |
-| Chime | Every note a palm harmonic. |
-
-**Guitar** (palm): what lies on the knees.
-
-| Control | What it does |
-|---|---|
-| Pan / Plank / Koa | Cast aluminium with a wide magnet; solid wood with a narrow one; a hollow box with a microphone and no pickup at all. |
-| Tuning | C6, A6, C#m7, B11, high bass A, high bass G, open D, open E. It changes which string plays a note, and so its colour. Any note plays in any tuning. |
-| Strings | New, played in, dull, rusty. |
-| Pickup | Pickup to bridge, in millimetres. No luthier will let you do this. |
-| Tone | The guitar's own knob, with the coil and the cable it is wired to. |
-| Pitch | 415 to 466 Hz. |
-
-**Amp** (lagoon): from the jack to the room.
-
-| Control | What it does |
-|---|---|
-| Combo / Stage / Line | One small valve and an eight-inch speaker; a big clean amplifier with two twelves; no amplifier. |
-| Volume, Treble, Middle, Bass, Bright | The amplifier's own. Middle and Bright exist only on the big one. |
-| Trem, Speed | Tremolo. |
-| Mic | From the dust cap (bright) to the edge of the cone (dark). |
-| Pedal | The volume pedal, before the amplifier, as steel players have it (also CC 11). |
-| Swell | The pedal opens by itself after each fresh note. |
-| Spring, Echo, Time, Room | Springs, tape, and four walls. |
-| Hum | Hum and hiss. At 0 the plug-in goes to sleep when you do. |
-| Output | Final level. |
-
-**Panic**, or MIDI CC 120, stops everything at once.
-
-## From the keyboard
-
-| MIDI | Hand |
-|---|---|
-| Overlapping notes | slide |
-| Velocity | how hard the pick pulls, and how bright |
-| Mod wheel (CC 1), aftertouch | more vibrato |
-| Pitch wheel | the bar leans |
-| CC 11, CC 2 | volume pedal |
-| CC 64 | sustain: released keys ring on, new ones are picked on other strings |
-| CC 67 | chimes |
-| Per-note bend and pressure (MIDI 2.0, CLAP), MPE | one string at a time |
-
-## The presets
-
-They live inside the plug-in, behind the name at the top.
-
-| Category | Presets |
-|---|---|
-| Islands | First Light, Shellac, Koa Porch, Hotel Terrace, Chimes at Six, Slack Tide |
-| Dance Hall | Western Swing, Last Waltz Home, Neon Tremolo, Tic-Tac |
-| Juke | Bottleneck Cousin, Hot Combo, Sunday Fire, Rust |
-| Far Out | Slow Comet, Behind the Bar, Saw Player, Cargo |
-| Studio | Straight In, Ten Fingers, Bare Hands |
-
-Another preset is another guitar on the lap: nothing rings on from the last one.
-
-## Observations (recipes)
-
-- **The postcard:** Hotel Terrace, a melody in thirds, every other note overlapped, the wheel only on the long ones.
-- **1930:** Shellac, one voice, slide into everything.
-- **Western swing:** Western Swing, C6, four-note chords; slide each one up a semitone into the beat.
-- **Crying on the and of three:** Last Waltz Home, swell short, hold the third of the chord and slide it from the second.
-- **Sunday, second hour:** Sunday Fire, one string, never let go of the last key before the next.
-- **String section, reduced budget:** Slack Tide, open voicings, sustain pedal, patience.
-- **Something is wrong with the harbour:** Cargo, lowest octave, one key per bar.
-
-## Questions occasionally asked
-
-**Is it a sample library?** No. Turn Noise to zero and slide for a minute; there is nothing to loop.
-
-**Is there AI in it?** No network runs in the plug-in. The body of the koa guitar, the damping of the strings and the travel of the hand were *fitted* to recordings by ordinary arithmetic, and the arithmetic then went home.
-
-**My notes die when I play legato.** They were picked once. So does a real one. Strike some of the keys harder (see Re-pick), or lift a finger now and then.
-
-**Everything slides and I wanted a chord.** Keys within 60 ms of each other, out of silence, are a chord. After that an overlap is a slide. Set Overlap to Pick if your hands learned on a piano.
-
-**Does it sound like a real one?** Its strings decay, slide and shake like the ones we measured, within the errors listed in the engineering record. Whether it *sounds* like one is a question for ears, and we would like to hear from yours.
-
-**Why are the low strings noisier than the high ones?** They are wound with wire, and you are dragging steel across it.
-
-**Is this affiliated with anybody?** No.
-
-Found something that sounds wrong? Open an issue with the preset, the notes and how they overlapped. Pull requests are welcome, and so are recordings of your own lap steel, dry, one string at a time.
-
-## Building from source
-
+```sh
+sudo apt-get install pkg-config libasound2-dev libjack-jackd2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+  libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  libgl1-mesa-dev libglu1-mesa-dev libfontconfig1-dev libfreetype6-dev libwayland-dev
 ```
+
+```sh
+# Tests, with the checker that fails on any allocation in the audio thread
 cargo test --release --lib --no-default-features --features rt-paranoid
+
+# The plug-in, into target/bundles or straight into the user's plug-in folders
 cargo install cargo-truce --version 6.3.0
-cargo truce install --au2 --user     # or --vst3 / --clap
+cargo truce build --vst3 --clap            # macOS: --au2 as well
+cargo truce install --vst3 --user
+
+# Standalone; --qwerty-keys plays it from the computer keyboard
+cargo run --release --no-default-features --features standalone --bin kauaitar-standalone -- --qwerty-keys
+
+# No host at all: a preset and a phrase into a WAV file (usage in src/bin/render.rs)
+cargo run --release --no-default-features --bin kauaitar-render -- out.wav "factory/Islands/Koa Porch.preset" phrase 9
 ```
 
-Rust, [truce](https://crates.io/crates/truce) and egui. `lapsteel-render` plays phrases and presets into a WAV file without a host, `tools/analyze.py` measures them, `tools/host_check.py` loads the built VST3 the way a DAW does. What is left to do is in [ROADMAP.md](ROADMAP.md).
+Always test in release mode: the engine is some fifty times slower without optimisation. `--no-default-features` leaves the plug-in formats out, which the tests do not need.
+
+## 2. What is where
+
+```
+src/
+  lib.rs            the plug-in: MIDI in, host blocks, what the editor gets to see
+  params.rs         the 41 parameters; Controls ⇄ parameters ⇄ preset keys; UiShared
+  presets.rs        parses the factory presets, which are compiled in (preset_files.rs: generated)
+  denormals.rs      flush-to-zero while the audio thread is ours
+  dsp/
+    engine.rs       the whole chain, one tick at a time. Start reading here
+    player.rs       keys → which string, where the bar goes, when it is picked
+    bar.rs          how a hand moves: slides, vibrato
+    strings.rs      tunings, gauges, tension, stiffness, damping
+    string.rs       one string: its state, what happens to it per tick, what touches it
+    pack.rs         the loops of 2 or 4 strings, per sample. The hot spot
+    simd.rs         four floats at once: SSE2, NEON, or plain arrays
+    pickup.rs       flux of a moving string; coil, pots and cable
+    body.rs         the koa guitar's body: 48 modes
+    mna.rs          small linear circuits by nodal analysis
+    triode.rs       preamp valves, as tables
+    combo.rs        the small amplifier
+    stage_amp.rs    the big one
+    reverb.rs       springs
+    resample.rs     internal rate → host rate
+    cab.rs echo.rs room.rs    loudspeaker and microphone, tape, walls
+    bench.rs        how long each stage takes
+  ui/
+    mod.rs          the window: one frame
+    plan.rs         what goes where in a window of any size
+    controls.rs     the drawings one can take hold of
+    picture.rs      the strings, the canoe, the island; pick and pickup below
+    library.rs      preset line and preset list
+    paint.rs        colours, lettering, shapes
+    clock.rs        when to paint, and when not to
+  bin/render.rs     offline renderer
+  tests.rs          the instrument as a host sees it
+factory/            the presets, one file each
+assets/             lettering (a renamed subset of an open typeface) and its licence
+tools/              gen_presets.py, analyze.py, host_check.py
+truce.toml          names and codes the hosts know the plug-in by
+.github/workflows/release.yml
+```
+
+`reference/` is ignored by git on purpose: the papers, patents and recordings that were studied belong to other people and stay out of the repository.
+
+## 3. Threads
+
+```
+   host's audio thread            atomics                 GUI thread
+ ┌──────────────────────┐   ┌──────────────────┐   ┌──────────────────────┐
+ │ Kauaitar::process    │◄──┤ KauaitarParams   │◄──┤ ui::Window::ui       │
+ │   Engine::process    │   │   41 parameters  │   │   one frame          │
+ │   publish            ├──►│ UiShared         ├──►│                      │
+ └──────────────────────┘   │   level, fret,   │   └──────────▲───────────┘
+                            │   held, roll …   │              │ "paint"
+   host's main thread       └────────┬─────────┘   ┌──────────┴───────────┐
+   reset(): Engine::new()            └────────────►│ clock.rs, 30 × a s   │
+   allocates everything                            └──────────────────────┘
+```
+
+- **Audio thread** (`Kauaitar::process`): no allocation, no lock, no I/O, no log. Everything it needs is allocated in `reset()`, tables shared between instances included (they are `LazyLock`s, and the constructors touch them). The `rt-paranoid` feature turns an allocation in there into a failed test.
+- **Editor**: never touches the engine. It sets parameters through the host and reads `UiShared`, a handful of relaxed atomics written once per host block. A frame may mix two blocks; nobody can see it.
+- **`preset_epoch`** is the one message the other way: the editor adds one when it loads a preset or when Panic is pressed, the audio thread notices and silences the strings.
+- **The clock** is a thread of the editor's own. It ends with the window (§7).
+
+## 4. From MIDI to sound
+
+One call of `Kauaitar::process`, in `src/lib.rs`:
+
+1. `params.controls()` copies all parameters into a plain `Controls` struct. The engine knows nothing of the framework; the offline renderer and most tests fill the same struct by hand.
+2. Events are taken in order, and the block is rendered up to each of them. Keys on the same sample are one chord and are sorted from the low strings up, whatever order the host lists them in. Both kinds of MIDI arrive: 1.0, and 2.0 with its per-note bend and pressure (also what CLAP note expressions become); MPE is a parameter.
+3. `Engine::process(&controls, left, right)` fills any number of samples. Inside, time moves in **ticks**.
+4. `publish` stores what the picture shows.
+
+| Constant | Value | What it is |
+|---|---|---|
+| internal rate | host × 2 below 60 kHz, host × 1 above | strings, circuits, valves |
+| `TICK` | 16 internal samples | everything before the decimator is computed a tick at a time; pitch, damping and the bar's position change once per tick, and are drawn straight in between |
+| `HOP` | 8 host samples | everything after it |
+
+The result does not depend on the host's block size (tested). A key takes effect at the next tick, at most 8 samples late at 44.1 and 48 kHz (16 above 60 kHz); the decimator's 17.5 samples are reported as latency (18, and none above 60 kHz).
+
+`Engine::block` is one tick, and reads like the signal path:
+
+```
+  keys ─► Player::tick ──► per string: pitch, bar speed, palm (Order); strokes that are due; strings to let go of
+                 │
+                 ▼
+         SteelString::tick ── what a loop needs for this pitch: delay, all-pass, shelves, gain
+                 ▼
+         pack::run ────────── 16 samples of up to 4 strings
+           │ flux change          │ force on the bridge       │ scrape, through the air
+           ▼                      ▼                           ▼
+         pickup::Circuit        body::Body ───────────────── + ───── (koa only)
+           └──────────┬───────────┘
+                      ▼
+         volume_pedal ─► amplifier: Combo, StageAmp or none, with the springs (Tank)
+                      ▼
+         ═══════════ Decimator ═══════════  from here on at the host's rate
+                      ▼
+         Cab ─► Echo ─► Room ─► DC blocker ─► output level, ceiling ─► left, right
+```
+
+**Silence.** With no string moving, no key down and Hum at 0, the engine goes to sleep after half a second and returns zeros. With Hum up, the amplifier idles.
+
+## 5. The stages
+
+What each one models, and why with these values, is in [docs/CIRCUIT.md](docs/CIRCUIT.md); every file starts with the short version. What a maintainer has to know:
+
+**Player** (`player.rs`, `bar.rs`). It decides three things for every key: is it part of a chord (within 60 ms of the first key), does it slide a string that is ringing or pick another one, and which string. One `Finger` per string holds the keys on it, the path of the bar and the state (idle, ringing, blocked). `Player::tick` turns that into one `Order` per string. All chance (timing, intonation, overshoot) comes from a seeded generator: the same notes give the same take. This is the part with the most rules and the fewest formulas. Before changing one, read the tests at the end of the file; each is named after what a player expects.
+
+**Strings** (`strings.rs`, `string.rs`, `pack.rs`). `StringSpec` is the string as sold: gauge by tension, stiffness, losses fitted by three shelves. `SteelString` is one that rings: a digital waveguide of velocity waves in two polarisations. `tick()` does everything that follows from the pitch, once per tick. `pack.rs` does what is left, per sample, for two or four strings side by side; if anything touches a string (a pick, a palm) or it is very short, the pack goes through that tick one sample at a time instead of all sixteen together. The bar is a moving end: the wave that comes back is scaled by the Doppler factor, and no other level correction is needed. `stop()` empties a string, and what was sounding fades in 1.2 ms (`fade()`).
+
+**Circuits** (`mna.rs`, `triode.rs`, `combo.rs`, `stage_amp.rs`). A linear network is described by its parts and nodes; `Net::build` inverts it when a knob has moved, and a sample is then a 4 × 4 matrix product. A preamp stage is solved on its load line once per process and becomes a table. The output stages have feedback around them, so each sample depends on itself: all 16 samples of a tick start from a table of the closed loop and are corrected by two Newton steps, side by side.
+
+**Afterwards** (`reverb.rs`, `resample.rs`, `cab.rs`, `echo.rs`, `room.rs`). Ordinary delay lines and filters. The springs belong to the amplifier and run at the internal rate. The last step of the engine is a ceiling at −1 dBFS that turns the level down and does not clip.
+
+**Numbers.** Signals are `f32`. Filters far below the sample rate, slow clocks (tremolo, tape) and all pitch arithmetic are `f64`, because in `f32` they audibly or measurably drift. Subnormals are flushed. `larger` and `smaller` replace `f32::max` and `min` in the loops: one instruction instead of six.
+
+## 6. Speed and memory
+
+Measured on one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, small room on:
+
+| | Real time | Share of the core |
+|---|---|---|
+| First Light, four-note chords | 83 × | 1.2 % |
+| Western Swing, big amplifier and springs | 76 × | 1.3 % |
+| Koa Porch | 109 × | 0.9 % |
+| Straight In, no amplifier | 133 × | 0.8 % |
+| All eight strings | 64 × | 1.6 % |
+| Nothing played, Hum on | 259 × | 0.4 % |
+| Nothing played, Hum off | asleep | – |
+
+450 KB of memory per instance (570 KB with the echo on), about 270 KB more for the first one. The editor lays out a frame in 0.2–0.3 ms, thirty times a second while something sounds and less than once a second when nothing does.
+
+Why it is fast, so that it stays fast:
+
+- **Ticks.** Every stage gets 16 samples at a time, so its state stays in registers and the compiler can vectorise. A new stage should have a `block(&mut [f32; TICK])`, not a `process(x) -> y`.
+- **`pack.rs` spells its vectors out** (`simd::F4`). The compiler does not find them there by itself; elsewhere it does. No fused multiply-add: the result is the same on Intel and ARM.
+- **What does not change is not computed again.** Strings are retuned only when their pitch has moved, circuits rebuilt only when a knob has, and a stage that is `is_still()` is skipped.
+- **Tables are shared** by all instances of a process.
+
+Measuring:
+
+```sh
+cargo test --release --lib --no-default-features speed         -- --ignored --nocapture   # each stage by itself
+cargo test --release --lib --no-default-features engine_memory -- --ignored --nocapture   # Linux
+cargo test --release --lib --no-default-features editor_cost   -- --ignored --nocapture
+```
+
+and `kauaitar-render` prints how many times faster than real time each render was.
+
+**An optimisation must not change the sound.** Keep the renderer from before the change, render the same phrases with both, and subtract. With the same `f32` arithmetic in another order the rest sits some 80 to 100 dB under the music. If it is louder, something has changed; find out what before deciding that nobody will hear it. This has been done once for the whole engine, and the numbers are in [docs/CIRCUIT.md §12](docs/CIRCUIT.md#12-arithmetic).
+
+## 7. The editor
+
+egui, drawn by wgpu, in immediate mode: `kauaitar_ui` lays the whole window out in every frame. No images; everything is lines and flat shapes.
+
+- **`plan.rs`** is the layout, as a pure function from a window to rectangles. `GROUPS` lists what there is; `plan()` tries every arrangement at every size, and keeps the one that best balances large controls against a large picture. Nothing has a fixed position. If four groups do not fit, they go behind tabs. The search takes longer than a frame should, so `planned()` keeps the result until the window changes.
+- **`controls.rs`**: each control is a `Kind`, and each `Kind` a drawing of what the control does. Whatever the drawing, its name can be dragged up and down; drawings of several parameters have `Handle`s, one red ball per movement. Red means movable, everywhere. `asleep()` knows which controls do nothing with the chosen guitar or amplifier, and those are drawn pale.
+- **`picture.rs`** shows the hands and takes no input. It keeps a little memory between frames (`Memory`) for what moves by itself.
+- **`paint.rs`** has one `Ground` of colours per guitar. All lettering goes through `text()`, which measures it, cuts it if it must, and keeps it inside the window.
+- **`clock.rs`** decides when to paint. The framework paints at every tick of the screen as soon as anybody asks for a repaint *in a while*, so nothing in here may call `request_repaint_after`. A small thread watches `UiShared` instead, and wakes the window when something in it moves. It is joined when the editor is dropped, before a host can unload the library.
+
+You do not need a host to look at it. This renders the window at fourteen sizes, with all three guitars, to `docs/` and `target/sizes/`; look at all of them after a change:
+
+```sh
+cargo test --release --lib --no-default-features screenshot -- --ignored --test-threads=1    # Linux without a screen: xvfb-run -a
+```
+
+## 8. Parameters, presets, saved sessions
+
+A parameter is a field of `KauaitarParams`. **Its id is a hash of the field's name**, and ids are what hosts save in sessions and automation:
+
+- fields may be reordered, and new ones added, freely;
+- **renaming a field breaks every saved session.** The name on the screen is `name = "…"`, and that one may change;
+- changing a range changes what saved automation means.
+
+`truce.toml` holds the other names hosts remember: `bundle_id`, `fourcc`, `au_manufacturer`. Never change them after a release either.
+
+Factory presets are `factory/<Category>/<Name>.preset`: a name, a comment, and all 41 values in plain units under the parameters' field names. `tools/gen_presets.py` writes the list that compiles them in. A new instance *is* the first preset, First Light: the defaults in `params.rs` and that file must agree (tested).
+
+## 9. How to …
+
+**… add a parameter.** The compiler and the tests lead you from one step to the next:
+
+1. a field in `KauaitarParams`, with its range, default and format;
+2. a field in `Controls` (`engine.rs`) or `Hands` (`player.rs`), filled in `KauaitarParams::controls`, and a line in `set_named` for presets and renderer;
+3. a line in `key_id` (`ui/library.rs`);
+4. an item in `GROUPS` (`ui/plan.rs`), with an existing `Kind` or a new one;
+5. a value in every preset (the count in `presets.rs` has to follow);
+6. use it in the engine. If a jump would click, smooth it there (`Smooth`), not in the framework.
+
+**… add a drawing.** A variant of `Kind` in `plan.rs`; an arm in `draw()` in `controls.rs` if it has one value, or in `several()` and `grounds()` if it has more.
+
+**… add a preset.** Copy a file in `factory/`, give it a name, a comment and a `uuid` of its own, run `python3 tools/gen_presets.py`. A test plays all of them, and fails if one is silent or too loud.
+
+**… add a tuning.** `Tuning` in `strings.rs` (open notes, low to high, six to eight of them) and `TuningP` in `params.rs`, in the same order, at the end. Gauges follow from the pitch.
+
+**… add an amplifier.** A file with a `block(&mut [f32; TICK], …)`, a variant of `AmpMode`, an arm in `Engine::amplifier`, a loudspeaker in `cab.rs`, and `AmpP`, again at the end. It gets the springs by calling the engine's `Tank`.
+
+**… find out what a change did to the sound.** `kauaitar-render` before and after; `tools/analyze.py` measures pitch, decay and spectrum of a file.
+
+## 10. Tests and gates
+
+| Gate | What it guards |
+|---|---|
+| `src/tests.rs` | the plug-in as a host sees it: tuning, slides, chimes, controllers, panic, sleep, state, no clicks when strings are used again, the same result for every block size, nothing above the ceiling, every preset |
+| `--features rt-paranoid` | no allocation in the audio thread, and a test that the checker would notice one |
+| `--profile checked` | the same tests with overflow checks and debug assertions, which release mode leaves out |
+| tests in `dsp/*` | each stage against theory or a measurement: filter corners, valve operating points, distortion products, body modes, string gauges, damping |
+| tests in `player.rs` | what a key does |
+| `src/ui/tests.rs` | the plan fits fifteen windows from 320 × 320 to 2800 × 1900; every parameter has exactly one control; every control and every handle answers the mouse |
+| `src/ui/clock.rs` | a window in which nothing moves is not painted |
+| `cargo clippy --all-targets --no-default-features` | no warnings |
+| `pluginval`, strictness 10 | the VST3, on all three systems in CI (there without its window tests: no screen) |
+| `auval -strict` | the Audio Unit, in CI |
+| `clap-validator` | the CLAP, by hand |
+| `tools/host_check.py` | the built VST3 in a Python host: rates, block sizes, clicks. By hand |
+
+Tests marked `#[ignore]` are measurements and pictures; their comments say how to run them.
+
+## 11. Releases
+
+`.github/workflows/release.yml` tests, builds, validates and packs on macOS, Windows and Linux.
+
+1. Set the version in `Cargo.toml`, build once so that `Cargo.lock` follows, commit, push.
+2. Optional rehearsal, which publishes nothing: `gh workflow run release.yml`.
+3. `git tag v1.2.3 && git push origin v1.2.3`. The tag has to match `Cargo.toml`. When all three systems are done, the release is published with one archive for each.
+
+Do not move a published tag; make a new patch version. The macOS files are signed ad hoc and not notarised, which is why the installer clears the quarantine flag.
+
+## 12. Sharp edges
+
+- **Presets are in `factory/`, not `presets/`.** The build tool copies a folder called `presets` into the host's own preset browser, next to the plug-in's list.
+- **`request_repaint_after` paints all the time**, see §7. So does anything in egui that calls it, such as tooltips.
+- **After installing a new Audio Unit**, macOS may keep the old one: `killall -9 AudioComponentRegistrar`, and restart the host.
+- **A pack always has two or four strings.** An odd one takes a silent string along. Code in `pack.rs` must not write back the state of a string that is not `active`.
+- **`stop()` is not the end of the sound.** Call `fade()` for every string in every tick, sounding or not, or there is a click when a chord takes a ringing string somewhere else.
+- **New enum values go last**, in the parameter enums too: sessions save the index. (Automation saves a position between the first and the last value, and does move when one is added.)
+- **It was called Lapsteel** until version 0.2.0, and the repository still is. The codes have changed as well: hosts see two different instruments.
 
 ## Licence
 
-MIT, Jardim Sonoro. The koa body's resonances were measured on "Ed Noodles 1" by Michael Denyer ([Internet Archive](https://archive.org/details/MichaelDenyerEdNoodles1), CC BY 2.5); no part of the recording is in the plug-in. The display typeface is a renamed subset of an open font, under the [SIL Open Font License](assets/lapsteel-caps-OFL.txt).
+MIT, Jardim Sonoro. The koa body's resonances were measured on "Ed Noodles 1" by Michael Denyer ([Internet Archive](https://archive.org/details/MichaelDenyerEdNoodles1), CC BY 2.5); no part of the recording is in the plug-in. The lettering is a renamed subset of an open typeface, under the [SIL Open Font License](assets/kauaitar-hand-OFL.txt).

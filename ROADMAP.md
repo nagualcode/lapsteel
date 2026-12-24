@@ -29,4 +29,5 @@ What exists, how sure we are of it, and what is missing. The evidence is in [doc
 - Pull-offs and hammer-ons with the bar's nose.
 - Double strikes: a pick landing on a string that is still moving should buzz more than it does.
 - Mac and iPad app (AUv3), once the desktop has been lived with.
-- SIMD across strings: eight at once cost about as much as the rest of the plug-in.
+- Intel Macs: a universal binary, if anybody asks.
+- The framework's gate for repaints asked for later ([README, §7](README.md#7-the-editor)): once it is mended upstream, `ui/clock.rs` can go.
