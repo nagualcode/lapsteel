@@ -8,6 +8,68 @@
 //! note, about five times a second, so its width in cents grows as the
 //! string gets shorter.
 
+/// What the bar is made of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Steel {
+    /// Chrome plate over steel: what nearly everybody plays with.
+    Chrome,
+    Brass,
+    Glass,
+}
+
+/// What the material does, against chrome.
+///
+/// A microphone over wound strings, scraped with three slides of one shape
+/// (recordings that come with D. Smith's thesis, McGill 2023): glass gives
+/// the string 3 dB less and everything above 2 kHz another 3–4 dB less
+/// [MEASURED, four strings]. Brass and chrome cannot be told apart there,
+/// the hand varies more (±3 dB); that brass gives a little more, being the
+/// heavier and the rougher, is what the author heard [ART].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Make {
+    /// Level over the windings, and of the grain of the surface.
+    pub ride: f32,
+    pub grain: f32,
+    /// Corner above which the contact is soft, Hz.
+    pub soft_hz: f32,
+    /// How hard it lands.
+    pub land: f32,
+    /// Mass for the same shape.
+    pub mass: f32,
+}
+
+impl Default for Make {
+    fn default() -> Self {
+        Steel::Chrome.make()
+    }
+}
+
+impl Steel {
+    pub fn make(self) -> Make {
+        match self {
+            Self::Chrome => Make { ride: 1.0, grain: 1.0, soft_hz: 0.0, land: 1.0, mass: 1.0 },
+            Self::Brass => Make { ride: 1.15, grain: 1.45, soft_hz: 9000.0, land: 1.08, mass: 8.5 / 7.85 },
+            Self::Glass => Make { ride: 0.71, grain: 0.45, soft_hz: 2600.0, land: 0.8, mass: 2.5 / 7.85 },
+        }
+    }
+}
+
+impl Make {
+    /// What the string loses to the hand behind the bar, nepers per round
+    /// trip, beyond what it loses with chrome (which is part of the measured
+    /// loss at the ends). A mass M on a hand of resistance R lets
+    /// 2ZR/(ωM)² of a wave of impedance Z through: a light bar holds the
+    /// string's end less firmly, the more so the lower the note. [INFER:
+    /// 0.1 kg of the bar for each string it lies on, R of 5 kg/s, about
+    /// 3 dB per second for glass on the lowest string; at the second
+    /// partial, for all of them]
+    pub fn loss(&self, z: f64, f0: f64) -> f32 {
+        let wm = std::f64::consts::TAU * 2.0 * f0 * 0.1;
+        let m = f64::from(self.mass);
+        (2.0 * z * 5.0 / (wm * wm) * (1.0 / (m * m) - 1.0)) as f32
+    }
+}
+
 /// Duration of a slide relative to that of an octave.
 pub const SLIDE_EXP: f32 = 0.41;
 
@@ -130,6 +192,18 @@ pub fn shift(x: f32, len: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Glass sustains less, the more so the lower the note; brass a little
+    /// longer; never as much as the string loses anyway.
+    #[test]
+    fn a_light_bar_holds_the_string_less_well() {
+        // The lowest string of C6: impedance about 0.65 kg/s.
+        let per_s = |m: Steel, f0: f64| 8.686 * f64::from(m.make().loss(0.65, f0)) * f0;
+        assert_eq!(per_s(Steel::Chrome, 131.0), 0.0);
+        let (low, high) = (per_s(Steel::Glass, 131.0), per_s(Steel::Glass, 524.0));
+        assert!((1.0..4.5).contains(&low) && high < 0.4 * low, "{low:.2} and {high:.2} dB/s");
+        assert!((-0.2..0.0).contains(&per_s(Steel::Brass, 131.0)));
+    }
 
     #[test]
     fn a_slide_is_smooth_and_lands() {

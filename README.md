@@ -1,6 +1,6 @@
 # Kauaitar
 
-A Hawaiian lap steel guitar as a plug-in: eight strings, a steel bar that slides along them, a pickup or a koa body, and a small valve amplifier, all computed while you play. No samples. AU, VST3, CLAP and standalone, for macOS (Apple Silicon), Windows and Linux (x86_64).
+A Hawaiian lap steel guitar as a plug-in: eight strings, a steel bar that slides along them, a pickup or a koa body, four valve amplifiers solved as circuits, and a second loudspeaker at the other end of the hall, all computed while you play. No samples, no captures. AU, VST3, CLAP and standalone, for macOS (Apple Silicon), Windows and Linux (x86_64).
 
 <a class="bmc" href="https://buymeacoffee.com/jardimsonoro" rel="noopener">
     <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" width="217" height="60" loading="lazy">
@@ -69,7 +69,7 @@ Always test in release mode: the engine is some fifty times slower without optim
 ```
 src/
   lib.rs            the plug-in: MIDI in, host blocks, what the editor gets to see
-  params.rs         the 41 parameters; Controls ⇄ parameters ⇄ preset keys; UiShared
+  params.rs         the 45 parameters; Controls ⇄ parameters ⇄ preset keys; UiShared
   presets.rs        parses the factory presets, which are compiled in (preset_files.rs: generated)
   denormals.rs      flush-to-zero while the audio thread is ours
   dsp/
@@ -83,13 +83,17 @@ src/
     pickup.rs       flux of a moving string; coil, pots and cable
     body.rs         the koa guitar's body: 48 modes
     mna.rs          small linear circuits by nodal analysis
-    triode.rs       preamp valves, as tables
-    combo.rs        the small amplifier
-    stage_amp.rs    the big one
-    reverb.rs       springs
+    valve.rs        triodes and pentodes, as curves of one variable
+    output.rs       output transformer with its iron, loudspeaker as a load, push-pull pair
+    combo.rs prewar.rs lagoon.rs   three amplifiers, each a whole circuit solved per sample
+    stage_amp.rs    the fourth, stage by stage; triode.rs: its preamp tables
+    reverb.rs       its springs
     resample.rs     internal rate → host rate
-    cab.rs echo.rs room.rs    loudspeaker and microphone, tape, walls
+    speaker.rs      cones and microphones, as modes (speaker_data.rs: fitted numbers)
+    echo.rs         tape
+    space.rs        the hall, and the second loudspeaker in it
     bench.rs        how long each stage takes
+    trials.rs       the same trials for every amplifier
   ui/
     mod.rs          the window: one frame
     plan.rs         what goes where in a window of any size
@@ -115,7 +119,7 @@ truce.toml          names and codes the hosts know the plug-in by
    host's audio thread            atomics                 GUI thread
  ┌──────────────────────┐   ┌──────────────────┐   ┌──────────────────────┐
  │ Kauaitar::process    │◄──┤ KauaitarParams   │◄──┤ ui::Window::ui       │
- │   Engine::process    │   │   41 parameters  │   │   one frame          │
+ │   Engine::process    │   │   45 parameters  │   │   one frame          │
  │   publish            ├──►│ UiShared         ├──►│                      │
  └──────────────────────┘   │   level, fret,   │   └──────────▲───────────┘
                             │   held, roll …   │              │ "paint"
@@ -160,11 +164,11 @@ The result does not depend on the host's block size (tested). A key takes effect
          pickup::Circuit        body::Body ───────────────── + ───── (koa only)
            └──────────┬───────────┘
                       ▼
-         volume_pedal ─► amplifier: Combo, StageAmp or none, with the springs (Tank)
+         volume_pedal ─► amplifier: Combo, Prewar, Lagoon, StageAmp (with its Tank of springs) or none
                       ▼
          ═══════════ Decimator ═══════════  from here on at the host's rate
                       ▼
-         Cab ─► Echo ─► Room ─► DC blocker ─► output level, ceiling ─► left, right
+         Speaker ─► Echo ─► Space ─► DC blocker ─► output level, ceiling ─► left, right
 ```
 
 **Silence.** With no string moving, no key down and Hum at 0, the engine goes to sleep after half a second and returns zeros. With Hum up, the amplifier idles.
@@ -177,27 +181,37 @@ What each one models, and why with these values, is in [docs/CIRCUIT.md](docs/CI
 
 **Strings** (`strings.rs`, `string.rs`, `pack.rs`). `StringSpec` is the string as sold: gauge by tension, stiffness, losses fitted by three shelves. `SteelString` is one that rings: a digital waveguide of velocity waves in two polarisations. `tick()` does everything that follows from the pitch, once per tick. `pack.rs` does what is left, per sample, for two or four strings side by side; if anything touches a string (a pick, a palm) or it is very short, the pack goes through that tick one sample at a time instead of all sixteen together. The bar is a moving end: the wave that comes back is scaled by the Doppler factor, and no other level correction is needed. `stop()` empties a string, and what was sounding fades in 1.2 ms (`fade()`).
 
-**Circuits** (`mna.rs`, `triode.rs`, `combo.rs`, `stage_amp.rs`). A linear network is described by its parts and nodes; `Net::build` inverts it when a knob has moved, and a sample is then a 4 × 4 matrix product. A preamp stage is solved on its load line once per process and becomes a table. The output stages have feedback around them, so each sample depends on itself: all 16 samples of a tick start from a table of the closed loop and are corrected by two Newton steps, side by side.
+**Circuits, solved** (`valve.rs`, `output.rs`, `combo.rs`, `prewar.rs`, `lagoon.rs`). One function, `one()`, takes a sample from the jack to the loudspeaker's terminals. It goes from stage to stage; in each, the volts that depend on each other within the sample are found together by Newton's method, starting from where they were heading. That start is so good that one round is nearly always enough: if a change makes it two, something is wrong with the change. What to know before touching them:
 
-**Afterwards** (`reverb.rs`, `resample.rs`, `cab.rs`, `echo.rs`, `room.rs`). Ordinary delay lines and filters. The springs belong to the amplifier and run at the internal rate. The last step of the engine is a ceiling at −1 dBFS that turns the level down and does not clip.
+- A valve is a curve of *one* variable (`Line`, a table), whatever the number of its electrodes. That is what keeps the systems small.
+- `State` is everything that remembers. `REST` holds it warmed up, worked out once per process with long steps (`one::<true>`) and then a moment of silence. A new condenser needs its place in `State`, and in `settle()` if what it remembers depends on the sample rate; forget it and the plug-in opens with a thump (`trials.rs` listens for that).
+- `Load` in `output.rs` is a linear system of four states with the iron added outside, one sample ahead. `PushPull` puts two valves on it.
+- The constants were fitted to measurements ([docs/CIRCUIT.md §13](docs/CIRCUIT.md#13-the-amplifiers-against-measured-ones)). They belong together; do not turn one of them by ear and keep the rest.
+
+**Circuits, sketched** (`mna.rs`, `triode.rs`, `stage_amp.rs`). A linear network is described by its parts and nodes; `Net::build` inverts it when a knob has moved, and a sample is then a small matrix product. A preamp stage is solved on its load line once per process and becomes a table. The output stage has feedback around it: all 16 samples of a tick start from a table of the closed loop and are corrected by two Newton steps, side by side.
+
+**Loudspeakers** (`speaker.rs`). A cone is a list of modes, each a complex number that turns and shrinks; a microphone is a list of weights for them. The numbers in `speaker_data.rs` came out of a fit and mean nothing one by one. They hold at any sample rate: `load()` converts them.
+
+**Afterwards** (`reverb.rs`, `resample.rs`, `echo.rs`, `space.rs`). Delay lines and filters. The springs belong to one amplifier and run at the internal rate. In the hall, `Source` turns a distance into delays and gains, for the amplifier and for the second loudspeaker alike, and `Space` has one late field for both. The last step of the engine is a ceiling at −1 dBFS that turns the level down and does not clip.
 
 **Numbers.** Signals are `f32`. Filters far below the sample rate, slow clocks (tremolo, tape) and all pitch arithmetic are `f64`, because in `f32` they audibly or measurably drift. Subnormals are flushed. `larger` and `smaller` replace `f32::max` and `min` in the loops: one instruction instead of six.
 
 ## 6. Speed and memory
 
-Measured on one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, small room on:
+Measured on one core of a cloud server (Xeon, 2.1 GHz), 48 kHz, four-note chords unless it says otherwise:
 
 | | Real time | Share of the core |
 |---|---|---|
-| First Light, four-note chords | 83 × | 1.2 % |
-| Western Swing, big amplifier and springs | 76 × | 1.3 % |
-| Koa Porch | 109 × | 0.9 % |
-| Straight In, no amplifier | 133 × | 0.8 % |
-| All eight strings | 64 × | 1.6 % |
-| Nothing played, Hum on | 259 × | 0.4 % |
+| First Light (Combo) | 33 × | 3.0 % |
+| Thirty-Five Feet (Prewar) | 25 × | 4.0 % |
+| Low Tide (Lagoon and its vibrato) | 22 × | 4.5 % |
+| Western Swing (Stage and springs) | 42 × | 2.4 % |
+| Koa Porch (no amplifier) | 55 × | 1.8 % |
+| First Light, all eight strings | 24 × | 4.1 % |
+| First Light, nothing played, Hum on | 57 × | 1.8 % |
 | Nothing played, Hum off | asleep | – |
 
-450 KB of memory per instance (570 KB with the echo on), about 270 KB more for the first one. The editor lays out a frame in 0.2–0.3 ms, thirty times a second while something sounds and less than once a second when nothing does.
+The amplifiers are most of it: 1.2 % (Combo), 2.0 % (Prewar), 2.0 to 3.5 % (Lagoon) and 0.6 % (Stage) of that core by themselves. 730 KB of memory per instance (about 110 KB more with the echo on), and 1.1 MB more for the first one, for the tables they share. The editor lays out a frame in 0.4–0.5 ms, thirty times a second while something sounds and less than once a second when nothing does.
 
 Why it is fast, so that it stays fast:
 
@@ -222,7 +236,7 @@ and `kauaitar-render` prints how many times faster than real time each render wa
 
 egui, drawn by wgpu, in immediate mode: `kauaitar_ui` lays the whole window out in every frame. No images; everything is lines and flat shapes.
 
-- **`plan.rs`** is the layout, as a pure function from a window to rectangles. `GROUPS` lists what there is; `plan()` tries every arrangement at every size, and keeps the one that best balances large controls against a large picture. Nothing has a fixed position. If four groups do not fit, they go behind tabs. The search takes longer than a frame should, so `planned()` keeps the result until the window changes.
+- **`plan.rs`** is the layout, as a pure function from a window to rectangles. `GROUPS` lists what there is; `plan()` tries every arrangement at every size, and keeps the one that best balances large controls against a large picture. Nothing has a fixed position. If the five groups do not fit, they go behind tabs. The search takes longer than a frame should, so `planned()` keeps the result until the window changes.
 - **`controls.rs`**: each control is a `Kind`, and each `Kind` a drawing of what the control does. Whatever the drawing, its name can be dragged up and down; drawings of several parameters have `Handle`s, one red ball per movement. Red means movable, everywhere. `asleep()` knows which controls do nothing with the chosen guitar or amplifier, and those are drawn pale.
 - **`picture.rs`** shows the hands and takes no input. It keeps a little memory between frames (`Memory`) for what moves by itself.
 - **`paint.rs`** has one `Ground` of colours per guitar. All lettering goes through `text()`, which measures it, cuts it if it must, and keeps it inside the window.
@@ -246,7 +260,7 @@ A parameter is a field of `KauaitarParams`. **Its id is a hash of the field's na
 
 `truce.toml` holds the other names hosts remember: `bundle_id`, `fourcc`, `au_manufacturer`. Never change them after a release either.
 
-Factory presets are `factory/<Category>/<Name>.preset`: a name, a comment, and all 41 values in plain units under the parameters' field names. `tools/gen_presets.py` writes the list that compiles them in. A new instance *is* the first preset, First Light: the defaults in `params.rs` and that file must agree (tested).
+Factory presets are `factory/<Category>/<Name>.preset`: a name, a comment, and all 45 values in plain units under the parameters' field names. `tools/gen_presets.py` writes the list that compiles them in. A new instance *is* the first preset, First Light: the defaults in `params.rs` and that file must agree (tested).
 
 ## 9. How to …
 
@@ -265,7 +279,7 @@ Factory presets are `factory/<Category>/<Name>.preset`: a name, a comment, and a
 
 **… add a tuning.** `Tuning` in `strings.rs` (open notes, low to high, six to eight of them) and `TuningP` in `params.rs`, in the same order, at the end. Gauges follow from the pitch.
 
-**… add an amplifier.** A file with a `block(&mut [f32; TICK], …)`, a variant of `AmpMode`, an arm in `Engine::amplifier`, a loudspeaker in `cab.rs`, and `AmpP`, again at the end. It gets the springs by calling the engine's `Tank`.
+**… add an amplifier.** A file with a `block(&mut [f32; TICK], …)`, volts in and volts out; a variant of `AmpMode`, and of `AmpP`, again at the end; an arm in `Engine::amplifier` with the volts that count as full, and one in `Engine::microphone` for its loudspeaker; its line in `trials.rs`. In the editor: its place in `AMPS`, its drawing, and in `asleep()` the knobs it does not have (all in `ui/controls.rs`). The compiler asks for most of these.
 
 **… find out what a change did to the sound.** `kauaitar-render` before and after; `tools/analyze.py` measures pitch, decay and spectrum of a file.
 
@@ -276,7 +290,8 @@ Factory presets are `factory/<Category>/<Name>.preset`: a name, a comment, and a
 | `src/tests.rs` | the plug-in as a host sees it: tuning, slides, chimes, controllers, panic, sleep, state, no clicks when strings are used again, the same result for every block size, nothing above the ceiling, every preset |
 | `--features rt-paranoid` | no allocation in the audio thread, and a test that the checker would notice one |
 | `--profile checked` | the same tests with overflow checks and debug assertions, which release mode leaves out |
-| tests in `dsp/*` | each stage against theory or a measurement: filter corners, valve operating points, distortion products, body modes, string gauges, damping |
+| tests in `dsp/*` | each stage against theory or a measurement: filter corners, valve operating points, volts in the drawings, body modes, string gauges, damping, what the bar is made of, the hall's decay |
+| `dsp/trials.rs` | every amplifier: at rest when the plug-in opens, finite whatever it is given, distortion on the harmonic grid |
 | tests in `player.rs` | what a key does |
 | `src/ui/tests.rs` | the plan fits fifteen windows from 320 × 320 to 2800 × 1900; every parameter has exactly one control; every control and every handle answers the mouse |
 | `src/ui/clock.rs` | a window in which nothing moves is not painted |
@@ -305,7 +320,8 @@ Do not move a published tag; make a new patch version. The macOS files are signe
 - **After installing a new Audio Unit**, macOS may keep the old one, since the build tool writes the same version into every bundle: `killall -9 AudioComponentRegistrar`, and restart the host.
 - **A pack always has two or four strings.** An odd one takes a silent string along. Code in `pack.rs` must not write back the state of a string that is not `active`.
 - **`stop()` is not the end of the sound.** Call `fade()` for every string in every tick, sounding or not, or there is a click when a chord takes a ringing string somewhere else.
-- **New enum values go last**, in the parameter enums too: sessions save the index. (Automation saves a position between the first and the last value, and does move when one is added.)
+- **New enum values go last**, in the parameter enums too: sessions save the index. (Automation saves a position between the first and the last value, and does move when one is added: Amp got two in 0.3.0.) The editor shows the amplifiers in an order of its own.
+- **A thump on opening** means that something in an amplifier's `State` is not at rest at this sample rate.
 - **It was called Lapsteel** until version 0.2.0, and the repository still is. The codes have changed as well: hosts see two different instruments.
 
 ## Licence

@@ -10,7 +10,9 @@ This is for whoever plays it. How it is built is in the [README](../README.md); 
 
 The Hawaiian steel guitar, computed while you play it. There are no samples in here. There are eight strings, and each one is a wave running back and forth between a bridge and a steel bar. When the bar moves, the string gets shorter with the wave still in it. That is the slide. It is not a pitch bend; nothing is bent, there is simply less guitar.
 
-Around that: picks of flesh, nail, plastic or steel that pull a string a millimetre or two and let go of it; a palm that stops it, or touches the middle of it and leaves only the chime; the hum of the bar over the windings of the low strings; a magnet and a coil four and a half centimetres from the bridge, or a hollow koa box and a microphone; a five-watt amplifier of the sort that was sold in the same case, or a large clean one for when the drummer arrives.
+Around that: picks of flesh, nail, plastic or steel that pull a string a millimetre or two and let go of it; a palm that stops it, or touches the middle of it and leaves only the chime; the hum of the bar over the windings of the low strings; a magnet and a coil four and a half centimetres from the bridge, or a hollow koa box and a microphone; and four amplifiers, from the five watts that were sold in the same case to a large clean one for when the drummer arrives.
+
+The amplifiers are circuits, solved valve by valve while you play, and compared with real ones until the difference was small. There are no recordings of them in here, and no neural network that has listened to one. So their knobs work, their grids choke, their supplies sag, and the bass blooms when you dig in, because there is iron in the transformer.
 
 Most of the work went into the hand, though. A lap steel is a string and a person, and the person is the difficult part. So we took recordings of real ones and measured the person: how long an octave takes when nobody is in a hurry (0.9 seconds; a semitone takes a third of one), the curve the hand follows on the way, when the vibrato starts, how fast it is and how far it goes. Your keyboard sends the notes. The hand is included, and so is a control for how good an evening it is having.
 
@@ -30,7 +32,7 @@ It was called Lapsteel for a day. To a host the two are different instruments: t
 
 ## First light (in five minutes)
 
-1. Load it. You get **First Light**: cast aluminium, C6 tuning, small amplifier, small room, clear night.
+1. Load it. You get **First Light**: cast aluminium, C6 tuning, small amplifier, a second loudspeaker at the other end of the hall, clear night.
 2. Press a C and keep it down. After a third of a second the hand starts to rock. That is vibrato, not nerves.
 3. Without letting go, press the G above it. Nothing is picked; the string slides there. Let go of the G and it slides back to the C you are still holding.
 4. Do it again, harder. Above velocity 102 the string is picked as it lands.
@@ -44,7 +46,7 @@ It was called Lapsteel for a day. To a host the two are different instruments: t
 
 You are looking down at the strings, bass strings nearest, as the player sees them. There is nothing in it to touch. It is a window, not a panel.
 
-- **The canoe is the bar.** Its mast stands across the strings, and stops each of them where that string is stopped. Vibrato rocks it, a slide puts wind in the sail. Ask for a chord no straight bar could hold and the mast bends. A real one would not. Do not try it with a real one.
+- **The canoe is the bar.** Its mast stands across the strings, of chrome, brass or glass, and stops each of them where that string is stopped. Vibrato rocks it, a slide puts wind in the sail. Ask for a chord no straight bar could hold and the mast bends. A real one would not. Do not try it with a real one.
 - **A fish is a string that sounds.** It lies between the bar and the bridge and is as fat as the string moves over the pickup. Where two of them overlap, or swim over the island, the colours change places.
 - **A red star** is a pick, at the place it picks.
 - **The stars in the sky** are the fret markers: 3, 5, 7, 9, 12, 15, 17, 19, 21, 24. The one you are at burns on the sail. People have crossed the Pacific on less.
@@ -63,7 +65,7 @@ Every control is a small drawing of what it does. Two rules hold for all of them
 - **What is red can be moved.** Some drawings have two or three red balls.
 - **Every name can be dragged like a knob**: up is more. Hold Shift for small print, double-click for the factory setting.
 
-Drawings that have gone pale do nothing with the guitar or the amplifier you have chosen. The window takes any size; small ones show one group at a time.
+Drawings that have gone pale do nothing with the guitar or the amplifier you have chosen. The window takes any size; small ones show one group at a time, behind five tabs.
 
 **Bar**: the left hand.
 
@@ -75,7 +77,8 @@ Drawings that have gone pale do nothing with the guitar or the amplifier you hav
 | Bend | a bow | Range of the pitch wheel, 1 to 12 semitones. |
 | Ghost | the moon | The string has another end, behind the bar. Players keep a finger on it. This lifts the finger. |
 | Wait, Vibrato, Rate | a line that starts to ripple | How long the hand waits; the width, in cents either side at the twelfth fret; the speed. The bar's travel is what is constant, so the same hand sounds wider up the neck. |
-| Noise | the bar on its windings | The bar over the wound strings. 100% is as recorded. |
+| Noise | the bar on its windings | The bar over the wound strings, and the knock when it is put down. 100% is as recorded. Listen on the low strings: in the scrape there is a line that does not slide along. That is the string ringing lengthwise. |
+| Bar | the bar itself; a click takes the next one out of the box | **Chrome**, the usual one. **Brass**, a little louder and rougher over the windings. **Glass**, softer and duller, and shorter of breath on the low strings. |
 | Loose | a shape that is less and less sure of itself | Intonation, timing, overshoot. 0 is a machine, 100% a long evening. |
 | MPE | an eye, open or shut | One channel per note: bend, pressure (vibrato) and CC 74 (where it is picked) for each. |
 
@@ -100,22 +103,37 @@ Drawings that have gone pale do nothing with the guitar or the amplifier you hav
 | Tuning | a constellation, low to high | C6, A6, C#m7, B11, high bass A, high bass G, open D, open E. It changes which string plays a note, and so its colour. Any note plays in any tuning. |
 | Pitch | a tuning fork | 415 to 466 Hz. The two marks are 440. |
 
-**Amp**: from the jack to the room.
+**Amp**: from the jack to the microphone.
 
 | Control | The drawing | What it does |
 |---|---|---|
-| Combo, Stage, Line | one loudspeaker, two, a plug | One small valve and an eight-inch speaker; a big clean amplifier with two twelves; no amplifier. |
-| Volume | the sun | The amplifier's own. |
-| Bass, Middle, Treble | three islands | The same. Middle exists only on the big one. |
-| Bright | a glint on the water | The same switch, big amplifier only. |
-| Mic | a loudspeaker cone | From the dust cap (bright) to the edge of the cone (dark). |
-| Hum | sand | Hum and hiss. At 0 the plug-in goes to sleep when you do. |
-| Tremolo, Speed | the tide: how high, how often | Tremolo. |
+| Combo, Prewar, Lagoon, Stage, Line | the amplifiers, by size, and a plug | See below. |
+| Input | two jacks and one plug | The other jack. On Combo and Stage it is the quieter one. |
 | Pedal | a footprint | The volume pedal, before the amplifier, as steel players have it (also CC 11). |
 | Swell | a hairpin, as in a score | The pedal opens by itself after each fresh note. |
-| Spring | a spring | Springs. |
+| Volume | the sun | The amplifier's own, with its own idea of where loud begins. |
+| Bass, Middle, Treble | three islands | The same. Which of them exist depends on the amplifier; the others go pale. |
+| Bright | a glint on the water | A switch, Stage only. |
+| Tremolo, Speed | the tide: how high, how often | Up and down. On Lagoon it is called **Warble** and bends the pitch. |
+| Spring | a spring | Springs, Stage only. No other one ever had any. |
+| Mic | a loudspeaker cone | From bright to dark: in front of the dust cap, beside it, a ribbon. On Prewar it walks along three loudspeakers instead. |
+| Hum | sand | Hum and hiss. At 0 the plug-in goes to sleep when you do. |
+
+**The amplifiers.**
+
+- **Combo**: five watts, one valve at the end, an eight-inch loudspeaker, one knob. Treble and Bass are a present from us; in the middle they do nothing. It leans into the octave from 4 or so, and from 7 it no longer discusses the matter.
+- **Prewar**: fifteen watts of 1940, the box that stood behind the Hawaiian bands. Clean nearly all the way up, and proud of it. It has one control for the tone, and that one takes the bass away. The second **Input** is the singer's: one valve more. Steel players found it at once.
+- **Lagoon**: thirty-five watts of 1957 and two twelves. It breaks up early: 2 is clean, 4 is not. Its **Warble** is a true vibrato, made with a pair of discs of silicon carbide, and has no equal for playing with the hand held still. The second **Input** plugs you into both of its channels, one that bends and one that does not.
+- **Stage**: eighty-five clean watts, two twelves, springs, tremolo, and a switch for the drummer.
+- **Line**: the jack, and nothing after it.
+
+**Hall**: where it all stands.
+
+| Control | The drawing | What it does |
+|---|---|---|
+| Speaker 2, Distance | the amplifier on the beach, and a palm with another loudspeaker in it | How loud, and how far away: 2 to 20 metres. The sound takes its time: at 10.7 m, which is what the manuals of the time recommended, the music comes back after a thirtieth of a second. Turned down it is a coconut. |
 | Echo, Time | a stone skipping over the water | Tape: how much, and how long until the next one. |
-| Room | a rainbow | Four walls. |
+| Room | a rainbow | How much of the hall comes with the amplifier itself. It is the same hall for both. |
 | Output | a ladder. The long rung is 0 dB. | Final level. |
 
 **Panic**, or MIDI CC 120, stops everything at once.
@@ -139,11 +157,11 @@ They live inside the plug-in, behind the name at the top.
 
 | Category | Presets |
 |---|---|
-| Islands | First Light, Shellac, Koa Porch, Hotel Terrace, Chimes at Six, Slack Tide |
-| Dance Hall | Western Swing, Last Waltz Home, Neon Tremolo, Tic-Tac |
-| Juke | Bottleneck Cousin, Hot Combo, Sunday Fire, Rust |
+| Islands | First Light, Thirty-Five Feet, Shellac, Koa Porch, Hotel Terrace, Low Tide, Chimes at Six, Slack Tide |
+| Dance Hall | Western Swing, Last Waltz Home, Neon Tremolo, Tic-Tac, Both Channels |
+| Juke | Bottleneck Cousin, Hot Combo, Sunday Fire, Rust, The Singer's Jack |
 | Far Out | Slow Comet, Behind the Bar, Saw Player, Cargo |
-| Studio | Straight In, Ten Fingers, Bare Hands |
+| Studio | Straight In, Ten Fingers, Bare Hands, Glass Bottom |
 
 Another preset is another guitar on the lap: nothing rings on from the last one.
 
@@ -151,6 +169,8 @@ Another preset is another guitar on the lap: nothing rings on from the last one.
 
 - **The postcard:** Hotel Terrace, a melody in thirds, every other note overlapped, the wheel only on the long ones.
 - **1930:** Shellac, one voice, slide into everything.
+- **1938, seen from the dance floor:** Thirty-Five Feet, chords, and then walk the palm up and down the beach.
+- **1957:** Low Tide, wheel untouched, long notes. The amplifier does the crying.
 - **Western swing:** Western Swing, C6, four-note chords; slide each one up a semitone into the beat.
 - **Crying on the and of three:** Last Waltz Home, swell short, hold the third of the chord and slide it from the second.
 - **Sunday, second hour:** Sunday Fire, one string, never let go of the last key before the next.
@@ -161,7 +181,11 @@ Another preset is another guitar on the lap: nothing rings on from the last one.
 
 **Is it a sample library?** No. Turn Noise to zero and slide for a minute; there is nothing to loop.
 
-**Is there AI in it?** No network runs in the plug-in. The body of the koa guitar, the damping of the strings and the travel of the hand were *fitted* to recordings by ordinary arithmetic, and the arithmetic then went home.
+**Is there AI in it?** No network runs in the plug-in. The body of the koa guitar, the damping of the strings, the travel of the hand and what a drawing does not say about an amplifier were *fitted* to measurements by ordinary arithmetic, and the arithmetic then went home.
+
+**Why no spring on my favourite amplifier?** Because it had none. Springs came to guitar amplifiers around 1960. Before that you had a hall, a second loudspeaker and a long cord, and now you have them again.
+
+**It has got heavier.** The amplifiers are solved and no longer sketched: two to five hundredths of one slow server core, a bit less than twice what it was. Hum at 0 lets it sleep between songs.
 
 **My notes die when I play legato.** They were picked once. So does a real one. Strike some of the keys harder (see Re-pick), or lift a finger now and then.
 

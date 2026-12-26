@@ -2,7 +2,7 @@
 //! driver 12AT7 through a 500 pF coupling (thin, bright send) and a
 //! transformer that saturates when hit hard, two dispersive spring lines
 //! (cascades of stretched all-passes in a feedback delay: the "drip" is
-//! high frequencies arriving before low ones, again at every echo), and
+//! low frequencies arriving before high ones, again at every echo), and
 //! the recovery stage. After Välimäki, Parker & Abel (2010); transit times,
 //! decay and the 4 kHz dispersion corner are those of such tanks in general,
 //! not of a particular one [DESIGN].

@@ -3,7 +3,6 @@
 //! `cargo test --release --lib --no-default-features speed -- --ignored --nocapture`
 
 use super::body::Body;
-use super::cab::{Box as CabBox, Cab};
 use super::combo::{Combo, ComboKnobs};
 use super::echo::Echo;
 use super::engine::{AmpMode, Controls, Engine};
@@ -11,7 +10,10 @@ use super::pickup::{Circuit, HORSESHOE};
 use super::player::Player;
 use super::resample::Decimator;
 use super::reverb::Tank;
-use super::room::Room;
+use super::lagoon::{Lagoon, LagoonKnobs};
+use super::prewar::{Prewar, PrewarKnobs};
+use super::space::Space;
+use super::speaker::{Cone, Speaker};
 use super::stage_amp::StageAmp;
 use super::string::{Outs, SteelString, Stroke, Touch};
 use super::strings::StringSpec;
@@ -46,7 +48,7 @@ fn string(key: f64) -> SteelString {
 /// A bar at the fifth fret, rolling.
 fn touch(key: f64, k: usize, speed: f32) -> Touch {
     let roll = 0.15 * (k as f64 * TICK as f64 / FS * 5.2 * std::f64::consts::TAU).sin();
-    Touch { f0: super::midi_hz(key + 5.0 + roll, 440.0), speed, mute: 0.0, mute_t60: 0.1, ghost: 0.2, noise: 1.0, bar_loss: 0.0 }
+    Touch { f0: super::midi_hz(key + 5.0 + roll, 440.0), speed, mute: 0.0, mute_t60: 0.1, ghost: 0.2, noise: 1.0, bar_loss: 0.0, make: Default::default() }
 }
 
 #[test]
@@ -103,9 +105,23 @@ fn speed() {
     let mut combo = Combo::new(FS);
     cost("small amplifier", |k| {
         let mut x = wave(k);
-        combo.block(&mut x, &ComboKnobs { volume: 0.5, treble: 0.5, bass: 0.5 }, 0.6);
+        combo.block(&mut x, &ComboKnobs { volume: 0.5, treble: 0.5, bass: 0.5, low: false }, 0.6);
         black_box(x);
     });
+    let mut prewar = Prewar::new(FS);
+    cost("pre-war amplifier", |k| {
+        let mut x = wave(k);
+        prewar.block(&mut x, &PrewarKnobs { volume: 0.5, tone: 0.7, mic: false }, 0.6);
+        black_box(x);
+    });
+    let mut lagoon = Lagoon::new(FS);
+    for (name, both) in [("two twelves, its vibrato on", false), ("both of its channels", true)] {
+        cost(name, |k| {
+            let mut x = wave(k);
+            lagoon.block(&mut x, &LagoonKnobs { volume: 0.5, bass: 0.5, treble: 0.5, intensity: 0.5, speed: 0.5, both }, 0.6);
+            black_box(x);
+        });
+    }
     let (mut stage, mut tank) = (StageAmp::new(FS), Tank::new(FS));
     stage.set(&c.knobs);
     cost("big amplifier, with its springs", |k| {
@@ -120,22 +136,24 @@ fn speed() {
     cost("decimator", |k| {
         black_box(dec.block(&wave(k)));
     });
-    let mut cab = Cab::new(FS / 2.0);
-    cab.set(CabBox::Eight, 0.3);
-    cost("loudspeaker", |k| {
-        let mut x = wave(k);
-        cab.block(&mut x[..HOP]);
-        black_box(x);
-    });
+    let mut speaker = Speaker::new(FS / 2.0);
+    for (name, cone) in [("loudspeaker, eight inches", Cone::Eight), ("loudspeaker, two twelves", Cone::TwoTwelves)] {
+        cost(name, |k| {
+            speaker.set(cone, 0.3);
+            let mut x: [f32; HOP] = wave(k)[..HOP].try_into().unwrap();
+            speaker.block(&mut x);
+            black_box(x);
+        });
+    }
     let mut echo = Echo::new(FS / 2.0);
     cost("echo", |k| {
         black_box(echo.block(wave(k)[..HOP].try_into().unwrap(), 0.5, 0.2));
     });
-    let mut room = Room::new(FS / 2.0);
-    cost("room", |k| {
-        black_box(room.block(wave(k)[..HOP].try_into().unwrap()));
+    let mut space = Space::new(FS / 2.0);
+    cost("hall and second loudspeaker", |k| {
+        black_box(space.block(wave(k)[..HOP].try_into().unwrap(), 0.5, 0.5, 10.7));
     });
-    for (name, amp) in [("everything at rest, combo", AmpMode::Combo), ("everything at rest, stage", AmpMode::Stage)] {
+    for (name, amp) in [("everything at rest, combo", AmpMode::Combo), ("everything at rest, prewar", AmpMode::Prewar), ("everything at rest, lagoon", AmpMode::Lagoon), ("everything at rest, stage", AmpMode::Stage)] {
         let mut c = c;
         c.amp = amp;
         let mut e = Engine::new(FS / 2.0, 1);

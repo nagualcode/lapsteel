@@ -1,19 +1,23 @@
 //! The whole chain: hands → strings → pickup or body → pedal → amplifier →
-//! loudspeaker → echo, room.
+//! loudspeaker and microphone → tape echo → the hall, with a second
+//! loudspeaker in it.
 
+use super::bar::{Make, Steel};
 use super::body::Body;
-use super::cab::{Box as CabBox, Cab};
 use super::combo::{Combo, ComboKnobs};
 use super::echo::Echo;
+use super::lagoon::{Lagoon, LagoonKnobs};
 use super::pickup::{Circuit, EMF, HORSESHOE, PLANK, Sense};
 use super::player::{Hands, Order, Overlap, Player};
+use super::prewar::{Prewar, PrewarKnobs};
 use super::resample::{Decimator, factor_for};
 use super::reverb::Tank;
-use super::room::Room;
+use super::space::Space;
+use super::speaker::{Cone, Speaker};
 use super::stage_amp::{AmpKnobs, StageAmp};
 use super::string::{Outs, SteelString, Touch};
 use super::strings::{Tuning, set as string_set};
-use super::{HOP, HighPass, NS, Smooth, TICK, audio_taper, larger, midi_hz, pack, smaller};
+use super::{HOP, HighPass, NS, Smooth, TICK, larger, midi_hz, pack, smaller};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Build {
@@ -27,15 +31,24 @@ pub enum Build {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AmpMode {
+    /// Five watts, one eight-inch loudspeaker, 1950s.
     Combo,
+    /// Eighty-five watts, two twelves, springs, tremolo; 1970s.
     Stage,
+    /// No amplifier.
     Line,
+    /// Fifteen watts, one twelve with a coil for a magnet, 1940.
+    Prewar,
+    /// Thirty-five watts, two twelves, a vibrato that bends the pitch; 1957.
+    Lagoon,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Controls {
     pub hands: Hands,
     pub bar_noise: f32,
+    /// What the bar is made of.
+    pub steel: Steel,
     pub ghost: f32,
     // The guitar.
     pub build: Build,
@@ -49,10 +62,16 @@ pub struct Controls {
     pub pedal: f32,
     pub swell: f32,
     pub amp: AmpMode,
+    /// The other jack: quieter on Combo and Stage, a stage more on Prewar,
+    /// both channels on Lagoon.
+    pub second_jack: bool,
     pub knobs: AmpKnobs,
     pub mic: f32,
     pub echo: f32,
     pub echo_time: f32,
+    /// A second loudspeaker: how loud, and how many metres away.
+    pub far: f32,
+    pub far_at: f32,
     pub room: f32,
     pub noise: f32,
     pub output_db: f32,
@@ -80,6 +99,7 @@ impl Default for Controls {
                 mpe: false,
             },
             bar_noise: 1.0,
+            steel: Steel::Chrome,
             ghost: 0.2,
             build: Build::Pan,
             tuning: Tuning::C6,
@@ -90,10 +110,13 @@ impl Default for Controls {
             pedal: 1.0,
             swell: 0.0,
             amp: AmpMode::Combo,
+            second_jack: false,
             knobs: AmpKnobs { volume: 0.4, treble: 0.75, middle: 0.45, bass: 0.42, bright: false, reverb: 0.25, speed: 0.4, intensity: 0.0 },
             mic: 0.1,
             echo: 0.0,
             echo_time: 0.14,
+            far: 0.3,
+            far_at: 10.7,
             room: 0.25,
             noise: 0.6,
             output_db: 0.0,
@@ -144,14 +167,16 @@ pub struct Engine {
     air_hp: HighPass,
     air_ring: super::Biquad,
     combo: Combo,
+    prewar: Prewar,
+    lagoon: Lagoon,
     stage: StageAmp,
-    /// The springs, in whichever amplifier is switched on.
+    /// The springs of the stage amplifier. The others never had any.
     tank: Tank,
     amp: AmpMode,
     dec: Decimator,
-    cab: Cab,
+    speaker: Speaker,
     echo: Echo,
-    room: Room,
+    space: Space,
     dc: [HighPass; 2],
     pedal: Smooth,
     swell: f32,
@@ -165,8 +190,6 @@ pub struct Engine {
     /// in its cycle, and its gain there.
     trem_ph: f64,
     trem: f32,
-    /// Share of the springs in the mix, and the knob it came from.
-    wet: (f32, f32),
     out: [[f32; TICK]; 2],
     /// Host samples of `out` already handed over, and available.
     given: usize,
@@ -203,13 +226,15 @@ impl Engine {
             air_hp: HighPass::new(1400.0, fs),
             air_ring: super::Biquad::new(super::Bq::Peak(9.0), 2900.0, 2.0, fs),
             combo: Combo::new(fs),
+            prewar: Prewar::new(fs),
+            lagoon: Lagoon::new(fs),
             stage: StageAmp::new(fs),
             tank: Tank::new(fs),
             amp: c.amp,
             dec: Decimator::new(factor),
-            cab: Cab::new(host),
+            speaker: Speaker::new(host),
             echo: Echo::new(host),
-            room: Room::new(host),
+            space: Space::new(host),
             dc: [HighPass::new(12.0, host); 2],
             pedal: Smooth::new(1.0, k),
             swell: 1.0,
@@ -219,7 +244,6 @@ impl Engine {
             k_crest: (-1.0 / (0.4 * host)).exp() as f32,
             trem_ph: 0.0,
             trem: 1.0,
-            wet: (-1.0, 0.0),
             out: [[0.0; TICK]; 2],
             given: 0,
             avail: 0,
@@ -328,12 +352,14 @@ impl Engine {
         self.air_hp.clear();
         self.air_ring.clear();
         self.combo.clear();
+        self.prewar.clear();
+        self.lagoon.clear();
         self.stage.clear();
         self.tank.clear();
         self.dec.reset();
-        self.cab.clear();
+        self.speaker.clear();
         self.echo.clear();
-        self.room.clear();
+        self.space.clear();
         for d in &mut self.dc {
             d.clear();
         }
@@ -374,7 +400,7 @@ impl Engine {
         let mut x = [0.0f32; TICK];
         let any = self.guitar(c, dt, &mut x);
         self.volume_pedal(c, dt, &mut x);
-        self.amplifier(c, any, &mut x);
+        self.amplifier(c, &mut x);
         let loud = self.microphone(c, &x);
         // Sleep: strings still, nothing held, no hiss wanted, tails drained.
         if !any && c.noise <= 0.0 && loud < 3e-6 && self.player.at_rest() {
@@ -396,12 +422,17 @@ impl Engine {
         let orders = self.player.tick(dt, &c.hands, &alive);
         self.orders = orders;
         let koa = c.build == Build::Koa;
+        let make = c.steel.make();
+        let noise = c.bar_noise * if koa { KOA_NOISE } else { 1.0 };
         let mut live = [0usize; NS];
         let mut n_live = 0;
         for s in 0..self.n {
             let st = &mut self.strings[s];
             if self.player.lift[s] {
                 st.stop();
+            }
+            if self.player.land[s] > 0.0 && noise > 0.0 {
+                st.land(self.player.land[s] * noise.min(1.5));
             }
             if let Some(stroke) = self.player.due[s] {
                 st.pluck(stroke);
@@ -420,8 +451,9 @@ impl Engine {
                 mute: o.mute,
                 mute_t60: c.hands.block,
                 ghost: c.ghost,
-                noise: c.bar_noise * if koa { KOA_NOISE } else { 1.0 },
-                bar_loss: if koa { wolf(f0) } else { 0.0 },
+                noise,
+                bar_loss: if koa { wolf(f0) } else { 0.0 } + if make == Make::default() { 0.0 } else { make.loss(st.spec.z, f0) },
+                make,
             });
         }
         let mut any = n_live > 0;
@@ -472,74 +504,94 @@ impl Engine {
         self.probe[0] = x.iter().fold(self.probe[0], |m, x| larger(x.abs(), m));
     }
 
-    /// Jack in, loudspeaker terminals out.
-    fn amplifier(&mut self, c: &Controls, any: bool, x: &mut [f32; TICK]) {
+    /// Jack in, loudspeaker terminals out, as a share of what the amplifier
+    /// can do.
+    fn amplifier(&mut self, c: &Controls, x: &mut [f32; TICK]) {
         if self.amp != c.amp {
-            // Another amplifier has springs of its own, and they are still.
+            // Another amplifier has been warm for a while, and is at rest.
             self.amp = c.amp;
-            self.tank.clear();
-        }
-        if c.amp == AmpMode::Stage {
-            self.stage.set(&c.knobs);
-            self.stage.block(x, &mut self.tank, c.noise);
-            for x in x {
-                *x *= 1.0 / 20.0;
+            match c.amp {
+                AmpMode::Combo => self.combo.clear(),
+                AmpMode::Prewar => self.prewar.clear(),
+                AmpMode::Lagoon => self.lagoon.clear(),
+                AmpMode::Stage => {
+                    self.stage.clear();
+                    self.tank.clear();
+                }
+                AmpMode::Line => {}
             }
+        }
+        let k = &c.knobs;
+        // Two of them bring their own; before the others somebody turns the
+        // volume up and down.
+        if !matches!(c.amp, AmpMode::Stage | AmpMode::Lagoon) {
+            self.tremolo(k, x);
+        }
+        let full = match c.amp {
+            AmpMode::Combo => {
+                self.combo.block(x, &ComboKnobs { volume: k.volume, treble: k.treble, bass: k.bass, low: c.second_jack }, c.noise);
+                9.3
+            }
+            AmpMode::Prewar => {
+                self.prewar.block(x, &PrewarKnobs { volume: k.volume, tone: k.bass, mic: c.second_jack }, c.noise);
+                20.0
+            }
+            AmpMode::Lagoon => {
+                self.lagoon.block(x, &LagoonKnobs { volume: k.volume, bass: k.bass, treble: k.treble, intensity: k.intensity, speed: k.speed, both: c.second_jack }, c.noise);
+                25.0
+            }
+            AmpMode::Stage => {
+                if c.second_jack {
+                    *x = x.map(|x| 0.5 * x);
+                }
+                self.stage.set(k);
+                self.stage.block(x, &mut self.tank, c.noise);
+                20.0
+            }
+            AmpMode::Line => 0.5,
+        };
+        if c.amp != AmpMode::Line {
+            self.probe[1] = x.iter().fold(self.probe[1], |m, x| larger(x.abs(), m));
+        }
+        *x = x.map(|x| x * (1.0 / full));
+    }
+
+    /// Slow enough to be worked out once a tick and drawn straight in
+    /// between.
+    fn tremolo(&mut self, k: &AmpKnobs, x: &mut [f32; TICK]) {
+        if k.intensity <= 0.0 {
+            self.trem = 1.0;
             return;
         }
-        // A spring unit in front of the amplifier, as they were sold; it is
-        // played through the same valves. It rests when nothing has moved it
-        // for a while.
-        if self.wet.0 != c.knobs.reverb {
-            self.wet = (c.knobs.reverb, audio_taper(f64::from(c.knobs.reverb)) as f32);
+        let hz = 1.2 + 8.3 * k.speed * k.speed;
+        self.trem_ph = (self.trem_ph + f64::from(hz) * TICK as f64 / self.fs).fract();
+        let to = 1.0 - 0.62 * k.intensity * (0.5 - 0.5 * (std::f64::consts::TAU * self.trem_ph).cos() as f32);
+        let slope = (to - self.trem) / TICK as f32;
+        for i in 0..TICK {
+            x[i] *= self.trem + slope * (i + 1) as f32;
         }
-        let wet = self.wet.1 * if c.amp == AmpMode::Combo { 0.8 } else { 0.9 };
-        if wet > 0.0 && (any || self.tank.energy > 1e-8) {
-            let r = self.tank.block(&x.map(|x| x * 60.0));
-            for i in 0..TICK {
-                x[i] += wet * (r[i] * (1.0 / 60.0));
-            }
-        }
-        // Slow enough to be worked out once a tick and drawn straight in
-        // between.
-        if c.knobs.intensity > 0.0 {
-            let hz = 1.2 + 8.3 * c.knobs.speed * c.knobs.speed;
-            self.trem_ph = (self.trem_ph + f64::from(hz) * TICK as f64 / self.fs).fract();
-            let to = 1.0 - 0.62 * c.knobs.intensity * (0.5 - 0.5 * (std::f64::consts::TAU * self.trem_ph).cos() as f32);
-            let slope = (to - self.trem) / TICK as f32;
-            for i in 0..TICK {
-                x[i] *= self.trem + slope * (i + 1) as f32;
-            }
-            self.trem = to;
-        } else {
-            self.trem = 1.0;
-        }
-        if c.amp == AmpMode::Combo {
-            let knobs = ComboKnobs { volume: c.knobs.volume, treble: c.knobs.treble, bass: c.knobs.bass };
-            self.combo.block(x, &knobs, c.noise);
-            self.probe[1] = x.iter().fold(self.probe[1], |m, x| larger(x.abs(), m));
-            for x in x {
-                *x *= 1.0 / 9.3;
-            }
-        } else {
-            for x in x {
-                *x *= 2.0;
-            }
-        }
+        self.trem = to;
     }
 
     /// From the loudspeaker to the host: down to its rate, then cone,
     /// microphone, echo, room and level. Returns the peak.
     fn microphone(&mut self, c: &Controls, x: &[f32; TICK]) -> f32 {
         let y = self.dec.block(x);
-        self.cab.set(if c.amp == AmpMode::Stage { CabBox::TwoTwelve } else { CabBox::Eight }, c.mic);
+        let cone = match c.amp {
+            AmpMode::Combo => Cone::Eight,
+            AmpMode::Prewar => Cone::Field,
+            // Nobody has measured the big one here: it gets the other pair of
+            // twelves [INFER].
+            AmpMode::Lagoon | AmpMode::Stage | AmpMode::Line => Cone::TwoTwelves,
+        };
         let gain = if self.level.0 == c.output_db { self.level.1 } else { 10f32.powf(c.output_db / 20.0) };
         self.level = (c.output_db, gain);
         let mut loud = 0.0f32;
         for h in 0..TICK / self.factor / HOP {
             let mut y: [f32; HOP] = y[h * HOP..(h + 1) * HOP].try_into().expect("hop");
             if c.amp != AmpMode::Line {
-                self.cab.block(&mut y);
+                self.speaker.set(cone, c.mic);
+                self.speaker.block(&mut y);
             }
             if c.echo > 0.0 || self.echo.energy > 1e-7 {
                 let r = self.echo.block(&if c.echo > 0.0 { y } else { [0.0; HOP] }, c.echo, c.echo_time);
@@ -548,12 +600,11 @@ impl Engine {
                 }
             }
             let mut out = [y, y];
-            if c.room > 0.0 || self.room.energy > 1e-7 {
-                let r = self.room.block(if c.room > 0.0 { y } else { [0.0; HOP] });
-                let g = 0.55 * c.room;
+            if c.room > 0.0 || c.far > 0.0 || self.space.energy > 1e-7 {
+                let r = self.space.block(&y, c.room, c.far, c.far_at);
                 for (out, r) in out.iter_mut().zip(r) {
                     for i in 0..HOP {
-                        out[i] += g * r[i];
+                        out[i] += r[i];
                     }
                 }
             }

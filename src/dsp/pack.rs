@@ -383,7 +383,7 @@ mod tests {
                 }
                 if st[s].active {
                     let roll = 0.2 * (k as f64 * 0.0055).sin();
-                    st[s].tick(&Touch { f0: midi_hz(keys[s] + 5.0 + roll, 440.0), speed: 0.03, mute: 0.0, mute_t60: 0.1, ghost: 0.3, noise: 1.0, bar_loss: 0.0 });
+                    st[s].tick(&Touch { f0: midi_hz(keys[s] + 5.0 + roll, 440.0), speed: 0.03, mute: 0.0, mute_t60: 0.1, ghost: 0.3, noise: 1.0, bar_loss: 0.0, make: Default::default() });
                 }
             }
             let (mut emf, mut force, mut air) = ([0.0; TICK], [0.0; TICK], [0.0; TICK]);

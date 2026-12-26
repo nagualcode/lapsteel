@@ -2,14 +2,20 @@
 //! trapezoidal companion models (exactly the bilinear transform of the
 //! circuit). The admittance matrix is inverted once whenever a part value
 //! changes (a knob), and boiled down to what the capacitors and coils
-//! remember: each sample is then a 4×4 matrix-vector product, whatever the
+//! remember: each sample is then a small matrix-vector product, whatever the
 //! number of nodes.
+//!
+//! A network has two ports. Most are fed a voltage through a resistor at the
+//! first and listened to at the second ([`Net::block`]). One that sits
+//! between two valves does not know its currents until the valves have been
+//! solved: [`Net::ahead`] gives the volts at both ports with nothing flowing
+//! in, [`Net::ohms`] what each ampere adds, and [`Net::step`] moves on once
+//! the currents are known.
 
 use super::TICK;
 
-/// Nodes and memories (capacitors, coils) a circuit can have.
+/// Nodes a circuit can have.
 pub const MAXN: usize = 8;
-const MEM: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -26,32 +32,32 @@ struct Elem {
     value: f64,
 }
 
-/// A linear network driven by one voltage source through a series
-/// resistor into node `inp` (Norton equivalent).
-pub struct Net {
+/// A linear network with `M` memories (capacitors, coils).
+pub struct Net<const M: usize = 4> {
     n: usize,
-    elems: [Elem; 16],
+    elems: [Elem; 18],
     ne: usize,
-    inp: usize,
+    /// Nodes of the two ports, and the conductance of the source at the
+    /// first.
+    port: [usize; 2],
     g_in: f64,
-    out: usize,
     t: f64,
     /// What each capacitor and coil remembers: the current source of its
     /// companion model.
-    h: [f64; MEM],
-    /// h' = Σ a[q]·h[q] + b·u, out = c·h + d·u (`a` by columns).
-    a: [[f64; MEM]; MEM],
-    b: [f64; MEM],
-    c: [f64; MEM],
-    d: f64,
+    h: [f64; M],
+    /// h' = Σ a[q]·h[q] + b₀·i₀ + b₁·i₁ (`a` by columns), v = c·h + z·i.
+    a: [[f64; M]; M],
+    b: [[f64; M]; 2],
+    c: [[f64; M]; 2],
+    z: [[f64; 2]; 2],
 }
 
-impl Net {
+impl<const M: usize> Net<M> {
     /// `n` internal nodes (1-based in the element list), source resistor
     /// `r_src` into node `inp`, output at node `out`.
     pub fn new(n: usize, inp: usize, r_src: f64, out: usize, fs: f64) -> Self {
         let e = Elem { kind: Kind::R, a: 0, b: 0, value: 1.0 };
-        Self { n, elems: [e; 16], ne: 0, inp, g_in: 1.0 / r_src, out, t: 1.0 / fs, h: [0.0; MEM], a: [[0.0; MEM]; MEM], b: [0.0; MEM], c: [0.0; MEM], d: 0.0 }
+        Self { n, elems: [e; 18], ne: 0, port: [inp, out], g_in: 1.0 / r_src, t: 1.0 / fs, h: [0.0; M], a: [[0.0; M]; M], b: [[0.0; M]; 2], c: [[0.0; M]; 2], z: [[0.0; 2]; 2] }
     }
 
     fn push(&mut self, kind: Kind, a: usize, b: usize, value: f64) -> usize {
@@ -83,7 +89,7 @@ impl Net {
     pub fn build(&mut self) {
         let n = self.n;
         let mut m = [[0.0f64; MAXN]; MAXN];
-        m[self.inp - 1][self.inp - 1] += self.g_in;
+        m[self.port[0] - 1][self.port[0] - 1] += self.g_in;
         let g = |e: &Elem| match e.kind {
             Kind::R => 1.0 / e.value.max(1e-3),
             Kind::C => 2.0 * e.value / self.t,
@@ -142,32 +148,31 @@ impl Net {
             let s = if matches!(e.kind, Kind::C) { 1.0 } else { -1.0 };
             (e.a, e.b, g(e), s)
         });
-        let mem: [Option<(usize, usize, f64, f64)>; MEM] = std::array::from_fn(|_| mem.next());
-        (self.a, self.b, self.c) = ([[0.0; MEM]; MEM], [0.0; MEM], [0.0; MEM]);
+        let mem: [Option<(usize, usize, f64, f64)>; M] = std::array::from_fn(|_| mem.next());
+        (self.a, self.b, self.c) = ([[0.0; M]; M], [[0.0; M]; 2], [[0.0; M]; 2]);
         for (q, eq) in mem.iter().enumerate() {
-            let Some((aq, bq, _, sq)) = *eq else { continue };
+            let Some((aq, bq, gq, sq)) = *eq else { continue };
             for (r, er) in mem.iter().enumerate() {
                 let Some((ar, br, gr, sr)) = *er else { continue };
                 let across = z(ar, aq) - z(ar, bq) - z(br, aq) + z(br, bq);
                 self.a[q][r] = 2.0 * gr * sq * across - if q == r { sr } else { 0.0 };
             }
-            self.c[q] = sq * (z(self.out, aq) - z(self.out, bq));
+            for (p, port) in self.port.into_iter().enumerate() {
+                self.c[p][q] = sq * (z(port, aq) - z(port, bq));
+                self.b[p][q] = 2.0 * gq * (z(aq, port) - z(bq, port));
+            }
         }
-        for (r, er) in mem.iter().enumerate() {
-            let Some((ar, br, gr, _)) = *er else { continue };
-            self.b[r] = 2.0 * gr * self.g_in * (z(ar, self.inp) - z(br, self.inp));
-        }
-        self.d = self.g_in * z(self.out, self.inp);
+        self.z = self.port.map(|p| self.port.map(|q| z(p, q)));
     }
 
     pub fn clear(&mut self) {
-        self.h = [0.0; MEM];
+        self.h = [0.0; M];
     }
 
     /// Nothing left in the parts worth hearing (volts across the coil's
     /// load would be below a picovolt).
     pub fn is_still(&self) -> bool {
-        self.h.iter().zip(&self.c).all(|(h, c)| (h * c).abs() < 1e-12)
+        self.h.iter().zip(&self.c[1]).all(|(h, c)| (h * c).abs() < 1e-12)
     }
 
     /// Source volts in, volts at the output node out.
@@ -180,20 +185,46 @@ impl Net {
 
     #[inline(always)]
     fn run(&mut self, u: f64) -> f64 {
-        let h = self.h;
-        let mut y = self.d * u;
-        let mut next = [0.0f64; MEM];
-        for r in 0..MEM {
-            next[r] = self.b[r] * u;
+        let i = self.g_in * u;
+        let y = self.ahead()[1] + self.z[1][0] * i;
+        self.step([i, 0.0]);
+        y
+    }
+
+    /// Volts at both ports with nothing flowing in.
+    #[inline(always)]
+    pub fn ahead(&self) -> [f64; 2] {
+        let mut v = [0.0; 2];
+        for q in 0..M {
+            v[0] += self.c[0][q] * self.h[q];
+            v[1] += self.c[1][q] * self.h[q];
         }
-        for q in 0..MEM {
-            y += self.c[q] * h[q];
-            for r in 0..MEM {
+        v
+    }
+    /// Volts at each port per ampere into each.
+    pub fn ohms(&self) -> [[f64; 2]; 2] {
+        self.z
+    }
+    /// The condenser at the first port (the first memory) charged to `v`
+    /// volts, as after a long rest.
+    pub fn charge(&mut self, v: f64) {
+        let c = self.elems[..self.ne].iter().find(|e| matches!(e.kind, Kind::C)).map_or(0.0, |e| e.value);
+        self.h[0] = 2.0 * c / self.t * v;
+    }
+    /// Amperes into both ports during this sample.
+    #[inline(always)]
+    pub fn step(&mut self, i: [f64; 2]) {
+        let h = self.h;
+        let mut next = [0.0f64; M];
+        for r in 0..M {
+            next[r] = self.b[0][r] * i[0] + self.b[1][r] * i[1];
+        }
+        for q in 0..M {
+            for r in 0..M {
                 next[r] += self.a[q][r] * h[q];
             }
         }
         self.h = next;
-        y
     }
 }
 
@@ -207,7 +238,7 @@ mod tests {
         let fs = 96_000.0;
         let (r, c) = (10_000.0, 10e-9);
         let fc = 1.0 / (2.0 * std::f64::consts::PI * r * c);
-        let mut net = Net::new(1, 1, r, 1, fs);
+        let mut net: Net = Net::new(1, 1, r, 1, fs);
         net.c(1, 0, c);
         net.build();
         let mut acc = 0.0;
@@ -229,7 +260,7 @@ mod tests {
         let fs = 96_000.0;
         let (r1, l, r2) = (1_000.0, 0.5, 9_000.0);
         let fc = (r1 + r2) / (2.0 * std::f64::consts::PI * l);
-        let mut net = Net::new(2, 1, r1, 2, fs);
+        let mut net: Net = Net::new(2, 1, r1, 2, fs);
         net.l(1, 2, l);
         net.r(2, 0, r2);
         net.build();

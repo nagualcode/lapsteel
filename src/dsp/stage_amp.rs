@@ -40,7 +40,7 @@ struct ToneStack {
 impl ToneStack {
     fn new(fs: f64) -> Self {
         // 1 P (plate side), 2 T, 3 O (treble wiper), 4 B, 5 M, 6 X, 7 W (volume wiper).
-        let mut net = Net::new(7, 1, 38e3, 7, fs);
+        let mut net: Net = Net::new(7, 1, 38e3, 7, fs);
         net.c(1, 2, 250e-12);
         let e0 = net.r(2, 3, 125e3);
         let e1 = net.r(3, 4, 125e3);

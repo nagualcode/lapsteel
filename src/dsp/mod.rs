@@ -10,22 +10,29 @@ pub mod bar;
 #[cfg(test)]
 mod bench;
 pub mod body;
-pub mod cab;
 pub mod combo;
 pub mod echo;
 pub mod engine;
+pub mod lagoon;
 pub mod mna;
+pub mod output;
 pub mod pack;
 pub mod pickup;
 pub mod player;
+pub mod prewar;
 pub mod resample;
 pub mod reverb;
-pub mod room;
 pub mod simd;
+pub mod space;
+pub mod speaker;
+mod speaker_data;
 pub mod stage_amp;
 pub mod string;
 pub mod strings;
+#[cfg(test)]
+mod trials;
 pub mod triode;
+pub mod valve;
 
 use simd::F4;
 
@@ -66,6 +73,14 @@ pub fn exp_neg(x: f64) -> f64 {
     } else {
         (-x).exp()
     }
+}
+
+/// Current of a rectifier that charges a condenser once every cycle of
+/// `phase` (0..1): a gulp over a quarter of it, nothing in between; less its
+/// mean, which is 1.
+pub fn gulp(phase: f64) -> f64 {
+    let x = (phase - 0.5) * 4.0;
+    if x.abs() < 0.5 { 4.0 * 2.0 * (std::f64::consts::PI * x).cos().powi(2) - 1.0 } else { -1.0 }
 }
 
 /// Small deterministic PRNG (xorshift32) with a cheap Gaussian.

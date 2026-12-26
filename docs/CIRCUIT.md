@@ -27,7 +27,8 @@ MIDI → player (§9) ─ bar positions, strokes, palm ─┐
         coil, tone, volume, cable (§6)         koa body, microphone (§7)
              └───────────────┬──────────────────────┘
                              ▼
-     volume pedal → springs → amplifier → loudspeaker, mic → echo → room (§8)
+     volume pedal → amplifier → loudspeaker, microphone → echo → hall, with
+                    (§8, §13)                              a second loudspeaker
 ```
 
 Internal rate: twice the host's at 44.1 and 48 kHz, the host's own above. Controls move in ticks of 16 samples.
@@ -77,11 +78,15 @@ The bar is a moving end of the string, not a pitch parameter.
 - **How a hand moves it** [MEASURED]: a slide is a minimum-jerk movement *in pitch* (7 cents rms off the ideal curve over eleven semitones). Duration ∝ interval^0.41: 0.33 s for a semitone, 0.88–1.02 s for an octave. Blues playing on another recording is far quicker (3.7 semitones in 0.08 s, overshooting by 1.7); Glide and Loose cover that. All strings of one gesture take the time of the longest slide, because there is one bar.
 - **Vibrato** [MEASURED]: 4.3–5.9 Hz, ±9–13 cents at fret 12 and ±17–21 at fret 22.7, i.e. constant bar travel (±2 mm); it starts about 0.3 s after the note arrives. On the 78 rpm record ±13–20 cents. Teaching material asks for it to be centred on the note [ART], and it is.
 - **Bar noise**: the bar drops w²/8R between two windings (w: winding pitch, R = 10 mm); that ridge, read at bar speed, moves the end of the string. Winding densities 2000–3800 per metre are those Smith measured, who also found a pulse per winding the most realistic noise [ART]. Level [MEASURED]: −25…−36 dB under a chord during a slide. The model, heard through the same response as the recording, gives −28 dB with one constant of 0.8 against pure geometry. On the recorded hollow guitar it is 30–40 dB down; the model's is reduced by 10 dB there. A hand goes lighter over a dying string [DESIGN].
+- **The line that does not slide**: scraping the string also sets it ringing lengthwise. Those waves pass under the bar, which only rests on it, so their pitch, k·√(EA/µ)/2L, belongs to the whole string and stays where it is while the note moves. In the scraped wound strings of Smith's recordings such lines stand near 1.4–1.6 kHz (E, A) and 1.9 kHz (D), 50–90 Hz wide, 4–9 dB above what surrounds them [MEASURED]; the formula gives 1553 Hz for a .046. Three of them are in the scrape here, 8 dB above their neighbourhood [checked]. That the pickup gets them in the same measure as a microphone is [INFER].
+- **Coming down** [INFER]: after a rest, and for a note more than 2½ semitones away, the bar is put down and not slid over: it arrives at 0.11 m/s at most, touches in 0.1 ms and has stopped after 1.5 ms. That is a knock some 23 dB under the pluck.
+- **What it is made of**: chrome, brass, glass. The same recordings have three slides of one shape on the same strings. Glass gives the string 3.3 dB less than chrome (2.2–5.7 on four strings) and another 3 dB less between 2 and 7 kHz [MEASURED]; here 3.6 dB and 6.0 dB [checked]. Brass cannot be told from chrome in them, because the hand varies more (−4.3…+3.3 dB); Smith heard it give more than chrome and chrome more than glass [ART], and so it gets one decibel more. Glass is a third as heavy, so it holds the end of the string less firmly: about 3 dB/s on the lowest string, next to nothing on the high ones [INFER].
 - **Behind the bar**: up to 10 % of the wave gets past into the rest of the string and back, with opposite signs so that the pair can trade energy but never make any. Players damp it (Bhanuprakash et al. [ART]); Ghost undoes that.
 
 ## 5. The right hand
 
 - **Pick**: a spring and damper pull the string for 2.4–5 ms and let go in 0.6 ms (flesh) to 0.03 ms (steel) [DESIGN], solved together with the string's 2Z. 0.2–4.2 N. The recordings show a 12–15 ms quiet prelude of contact before the release [MEASURED]; ours is shorter, because a keyboard player hears the difference as lateness.
+- **A string that is still moving** meets the pick on its way. The pick comes from outside its swing and can only push until it has caught it: the string knocks against it and is thrown back, which puts 14 dB more above 2.5 kHz into those milliseconds than a string at rest does [checked; the mechanism is physics, the strength INFER].
 - **Direction**: 35° off the vertical, with some scatter. Both polarisations are simulated; the second decays about twice as fast.
 - **Place**: 115 mm from the bridge by default. Two strings of the recording point there; the others do not decide [INFER].
 - **Palm**: extra damping plus a one-pole low-pass, on in 4 ms.
@@ -108,11 +113,18 @@ One guitar, one microphone, one position. No part of the recording is in the plu
 
 ## 8. Amplifiers and after
 
-- **Combo** [SCH, ART for the tube curves]: 12AX7, volume, 12AX7, 6V6 single-ended with a little feedback, cathode bias that drifts, a rectifier that sags. Leans into the octave before it breaks. Distortion products off the harmonic grid are under −70 dB [checked].
-- **Stage** [SCH]: a clean high-power amplifier shared with a sibling instrument: passive tone stack, spring reverb, optical tremolo, push-pull output.
+Four amplifiers, or none. Three are circuits solved sample by sample and compared with measured ones; that is a section of its own, §13.
+
+- **Combo** [SCH, MEASURED]: 5 W, one 6V6, an eight-inch loudspeaker; a 5F1. Treble and Bass are ours: they tilt the signal before the first valve, and do nothing in the middle [DESIGN].
+- **Prewar** [SCH, MEASURED]: 15 W, two 6L6 without feedback, a twelve-inch loudspeaker with a field coil; an EH-185 of about 1940. Its second jack is the microphone's, with one valve more. Its only tone control takes the bass away.
+- **Lagoon** [SCH, MEASURED]: 35 W, two 5881, two twelves; a Magnatone 260 of 1957, with its vibrato, which bends the pitch. The second jack is both channels at once.
+- **Stage** [SCH]: a clean high-power amplifier shared with a sibling instrument: passive tone stack, spring reverb, optical tremolo, push-pull output. Nobody has measured one for us; it plays through the Lagoon's loudspeakers [INFER].
+- **Springs** [ART, DESIGN]: only on Stage, because only that one ever had any. Two springs, each forty stretched all-passes inside a feedback delay (33.5 and 41.1 ms, 2.8 and 2.5 s to die), after Välimäki, Parker & Abel.
+- **Tremolo**: Lagoon and Stage bring their own; before the others the level goes up and down.
+- **Echo** [DESIGN]: tape, with its flutter.
+- **The hall** [DESIGN, physics]: one room for everybody, and in it a **second loudspeaker** 2 to 20 m from the first. The manual of the best known Hawaiian amplifier told its owner to put one 35 feet away (10.7 m, the default): that is 31 ms. Both loudspeakers stand in the same geometry. Six mirror images and the wall behind the loudspeaker give the first reflections (Allen & Berkley); their distances, and so their times and levels, follow from where the loudspeaker is. What leaves it sideways is dark. The late field is a feedback network of sixteen lines and a Hadamard matrix (Jot): 1.2 s of delay in all, because a room has at least three resonances at any pitch (Schroeder) and with a decay of 0.9 s that is what it takes. The room this replaces had eight lines, 0.3 s in all, and 1.2 resonances: its colouration was 8.8 dB, now 5.9, and ideal noise has 5.6. 0.94 s at 500 Hz, 0.79 s at 5 kHz [checked]. Nearer than 3.5 m a loudspeaker is mostly heard directly, further away mostly by way of the hall. It is carried, at 3 m/s, not beamed.
 - **Ceiling** [DESIGN]: nothing leaves above −1 dBFS; the level is turned down, the wave is not squared off.
-- **Loudspeakers, springs, echo, room** [DESIGN], from published curves of the kind, not of a unit.
-- **Default balance** [MEASURED against]: on the recorded gesture (an A6 chord slid an octave) the default, small amplifier included, lies within 3 dB of the recording in each two-thirds-octave band from 400 Hz to 4 kHz; spectral centroid 786 Hz against 815. Eleven steel recordings run from 750 to 1620 Hz (median 940); the default does 780 on a melody and 1070 on chords.
+- **Default balance** [MEASURED against]: on the recorded gesture (an A6 chord slid an octave) the default lies 3.3 dB (rms over third-octave bands, 400 Hz–4 kHz) from the median of five takes of that recording, and 2.4 to 3.9 dB from four of them; version 0.2.0 lay at 2.8 and 2.3 to 3.3. What amplifier was used in the recording is not known.
 
 ## 9. The player
 
@@ -126,12 +138,12 @@ All of this is [DESIGN], on the evidence of §4.
 
 ## 10. What is not in it
 
-- Rattle of a light bar; slants; the nose of the bar; pull-offs.
+- Rattle of a bar held too lightly; slants; the nose of the bar; pull-offs.
 - Sympathetic strings: silent strings stay silent, and strings do not meet at the bridge.
-- A pick landing on a string that is moving is a soft contact, not a collision.
 - Frequency-dependent coupling to the body: only two notes know that the body is there.
-- Tolerances: every instance is the same guitar.
-- Neural anything. It was considered (differentiable synthesis after Engel et al.) and not needed: the unknowns were few and physical, so they were fitted offline by least squares, and nothing learned runs in the plug-in.
+- Tolerances: every instance is the same guitar, and the same amplifier.
+- What a loudspeaker does when it is pushed: the cones are linear, the amplifiers behind them are not.
+- Neural anything. It was considered (differentiable synthesis after Engel et al.) and not needed: the unknowns were few and physical, so they were fitted offline by least squares, and nothing learned runs in the plug-in. The amplifiers were *measured* by way of other people's neural captures (§13); no capture, and nothing cut out of one, is in the plug-in or in this repository.
 
 ## 11. Sources
 
@@ -146,12 +158,18 @@ All of this is [DESIGN], on the evidence of §4.
 - A. Paté, J.-L. Le Carrou, B. Fabre, on the decay times of solid-body electric guitars, *JASA* 135, 2014 (after C. Valette's damping model).
 - M. Rau, J. O. Smith, "Measurement and Modeling of a Resonator Guitar", ISMA 2019.
 - V. Välimäki, J. Parker, J. S. Abel, "Parametric Spring Reverberation Effect", *JAES* 58, 2010.
-- N. Koren's equations for triodes and pentodes.
+- N. Koren's equations for triodes and pentodes; K. Dempwolf, U. Zölzer, "A physically-motivated triode model for circuit simulations", DAFx 2011.
+- Y. Haneda, S. Makino, Y. Kaneda, "Common acoustical pole and zero modeling of room transfer functions", *IEEE Trans. Speech and Audio Processing* 2(2), 1994; B. Gustavsen, A. Semlyen, on vector fitting, *IEEE Trans. Power Delivery* 14(3), 1999.
+- M. R. Schroeder on the resonances of large rooms, *Acustica* 4, 1954, and on measuring reverberation, *JASA* 37, 1965; J. B. Allen, D. A. Berkley, "Image method for efficiently simulating small-room acoustics", *JASA* 65(4), 1979; J.-M. Jot, A. Chaigne, on delay networks, AES 90th Convention, 1991.
 - J. Engel et al., "DDSP: Differentiable Digital Signal Processing", ICLR 2020 (considered, not used).
 
 **Patent**: US 2,089,171, "Electrical stringed musical instrument", 1937.
 
 **Makers' data**: C6 string sets and unit weights; a replica of the wide-magnet pickup.
+
+**Schematics**: factory drawings of the EH-185 and the 260, with their voltages; the published circuit of the 5F1.
+
+**Measured amplifiers**: neural captures of a 5F1 (eleven), a 260 (eighteen), and an EH-185, an EH-150 and an EH-125 (seven between them), made by others, lent for study, not redistributed. Scraped strings: the sound examples of Smith's thesis.
 
 ## 12. Arithmetic
 
@@ -177,7 +195,7 @@ What was wrong in the first version, and no longer is:
 | At 192 kHz, no string could go below 48 Hz | now 24 Hz, as at other rates |
 | A chord that takes a string which is still ringing, and strums, cut it off instead of letting it fade | a click at −59 dBFS above 9 kHz; now −73 dBFS, which is the string |
 
-**Cost**, one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, times faster than real time, best of five:
+**Cost** of 0.2.0 (for the present one see §13), one core of a cloud server (Xeon, 2.3 GHz), 48 kHz, times faster than real time, best of five:
 
 | | First version | Now | |
 |---|---|---|---|
@@ -197,15 +215,105 @@ What was wrong in the first version, and no longer is:
 
 The editor used to paint 67 times a second whatever happened. It paints 30 times a second while something sounds, and less than once a second when nothing does.
 
-## 13. What was tested, and what was not
+## 13. The amplifiers against measured ones
+
+Version 0.3.0. The question was whether a circuit, solved, can be as near to one particular amplifier as a neural capture of it, and still have all its knobs.
+
+### How it was done
+
+A capture is a small network that somebody trained on one amplifier, at one setting of its knobs, through one microphone. It takes any signal, so it can be measured like the amplifier itself. We played it 7.7 s of steel guitar for fitting, a different phrase for judging, and quiet white noise for the treble, of which music has too little.
+
+The model is the circuit up to the loudspeaker's terminals, and then a linear filter for cone, box and microphone. The unknowns are the few things a drawing does not say: how strong the valves are, the transformer, the loudspeaker's impedance, how the knobs stood, and the size of the signal. They were found by least squares (Levenberg–Marquardt, with the best filter worked out anew at every step), one circuit and one filter per microphone for *all* settings of an amplifier at once.
+
+**ESR** is the energy of the difference over the energy of the captured signal. 1 % is a rest 20 dB under the music. It is a severe number: a tenth of a millisecond, or 1 dB, already costs per cents.
+
+### Result
+
+What the plug-in computes, circuit and loudspeaker, on the phrase that was not used for fitting:
+
+| | Captures | ESR, mean | from – to |
+|---|---|---|---|
+| Combo: both jacks, Volume 6 and 10, three microphones | 11 | 1.0 % | 0.6–2.1 % |
+| Lagoon: clean and breaking up, three microphones | 6 | 1.7 % | 1.1–2.2 % |
+| Prewar: three instrument channels, all of them nearly clean | 3 | 0.6 % | 0.4–0.9 % |
+| Prewar, microphone jack, driven hard; the capture is of an EH-150, the circuit that of an EH-185 | 1 | 4.3 %, with a filter of its own | |
+| Combo of version 0.2.0, best volume, best level *and* the best possible filter for each capture | 11 | 4.1 % | 0.6–10 % |
+
+What it takes, on the hardest settings (each with the best filter for that capture alone):
+
+| ESR | Combo, jack 1, Volume 10 | jack 2, Volume 10 | jack 2, Volume 6 |
+|---|---|---|---|
+| no circuit, only the filter | 31–34 % | 24–26 % | 1 % |
+| the circuit as drawn, a transformer without iron | 4.9 % | 3.1 % | 0.6 % |
+| the same with iron | 2.1 % | 1.0 % | 0.3 % |
+
+So a static response will do for a quiet amplifier and for no other. And the largest single thing missing in the circuit was not a valve.
+
+### The iron
+
+At 110 Hz the measured amplifier gets 3 dB *louder* before it gets compressed, and its octave falls with the square of the frequency. That is the output transformer. Its inductance is not a number: a small signal finds the domains of the iron stuck and gets little of it, a larger one shakes them loose, the direct current of a single valve runs them half out. The model is a saturating core, i = λ/L·(1 + (λ/λs)⁴), and two stops that slip (Prandtl–Ishlinskii). With it the bass blooms with the stroke, turns in phase while it does, and brings its octave along.
+
+### The circuits
+
+Every part is the drawing's. All currents and voltages of a stage are solved together in every sample (Newton, with the last step as a first guess: 1.0 to 1.6 rounds on average), so what a chain of blocks has to imitate happens by itself: a grid driven positive charges the condenser before it and the valve stays cold for a while, cathodes climb, the supply sinks, the loudspeaker's resonance comes back through the feedback.
+
+- **Triodes** after Dempwolf & Zölzer, as tables. **Pentodes** after Koren, with a hyperbola for his arctangent: as near to the measured amplifiers, and a load line cuts it where a square root says it does.
+- **Load**: winding, iron, losses, leakage; voice coil with its eddies; the cone's resonance.
+- **Pitch vibrato** of the Lagoon: two all-pass stages whose resistor is a pair of silicon-carbide discs, driven up and down by an oscillator. ±40 cents at most, and less than 1 dB of tremolo [checked].
+
+Volts at rest, computed and as printed:
+
+| Prewar | model | drawing, or measured in working ones |
+|---|---|---|
+| supply before / after the field coil | 453 / 340 | 446–450 / 340 |
+| output cathodes | 25.8 | 25 |
+| inverter's plates | 149 | about 140 |
+| microphone stage's plate | 135 | 86–118 |
+
+| Lagoon | model | drawing |
+|---|---|---|
+| first and second plate | 121, 179 | 120, 170 |
+| driver's plate | 110 | 150 |
+| splitter, cathode and plate | 110, 220 | 105, 225 |
+| output cathodes | 27 | 26 |
+| supplies | 459, 340 | 425, 350 |
+
+What the fit moved away from drawing and data sheet, Combo: feedback resistor 25 k for 22 k; second triode 10 % stronger with 9 % less µ; 6V6 otherwise within 2 % of Koren's. Lagoon: feedback and valves within 25 %, except the output valves' constant, 1.7 times the book's, and grid current, 6.5 times. Prewar had to be fitted almost without distortion to look at, so its behaviour when driven rests on the one hard-driven capture and on the drawing.
+
+### Loudspeakers and microphones
+
+What is left of a capture once the circuit is taken out is cone, box and microphone. It is kept as a bank of modes side by side: the frequencies and decays belong to the loudspeaker and are common to its three microphones, the weights are the microphone's (Haneda et al.; fitted by vector fitting). Moving **Mic** moves the weights, so there is no comb between two places. 32 modes for the Combo and 40 for the others lie within 0.3 dB (rms) of the response up to 1.3 kHz, within 1 dB up to 3.6 kHz and about 2 dB up to 5 kHz; above that the captures themselves are thin.
+
+| Mic at | 0 | 5 | 10 |
+|---|---|---|---|
+| Combo | dynamic, on the axis | the same, off it | ribbon |
+| Lagoon, Stage | dynamic, bright | dynamic, darker | ribbon |
+| Prewar | loudspeaker of the EH-185 | of an EH-150 | of an EH-125 |
+
+The three positions are as loud as each other (within 1 dB on three phrases, 2.4 at the ribbon of the Combo).
+
+### Cost
+
+One core of a cloud server (Xeon, 2.1 GHz), 48 kHz, times faster than real time, best of seven, both versions on the same afternoon:
+
+| | 0.2.0 | 0.3.0 |
+|---|---|---|
+| First Light, chords (Combo) | 56 | 33 |
+| First Light, nothing played, Hum on | 175 | 57 |
+| Western Swing, chords (Stage) | 50 | 42 |
+| Koa Porch, chords (no amplifier) | 66 | 55 |
+| All eight strings (Combo) | 36 | 24 |
+| Thirty-Five Feet, chords (Prewar) | – | 25 |
+| Low Tide, chords (Lagoon, with its vibrato) | – | 22 |
+
+## 14. What was tested, and what was not
 
 | | |
 |---|---|
-| Unit and plug-in tests | 58, with the allocation checker on (and a test that it can fail); once more with overflow checks |
-| `pluginval` 1.0.4, strictness 10, Linux, with its editor tests | pass (VST3) |
-| `clap-validator` 0.3.2, Linux | 20 passed, 1 skipped, 0 failed |
-| VST3 in a Python host, 44.1/48/96 kHz, blocks 32–2048 | identical output for every block size, no clicks outside the picks |
-| macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10, editor tests skipped; `auval -strict` on the Audio Unit |
+| Unit and plug-in tests | 79, with the allocation checker on (and a test that it can fail); once more with overflow checks |
+| The amplifiers | start at rest at every rate (under 50 mV of a thump); every knob at either end with 3 V of noise and square waves; distortion products off the harmonic grid under −99 dB; volts against the drawing |
+| `pluginval` 1.0.4, strictness 10, in continuous integration (macOS, Windows, Linux), editor tests skipped | see the release |
+| `auval -strict` on the Audio Unit, in continuous integration | see the release |
 | Speed on ARM, or on any desktop computer | **not measured** |
 | Any DAW | **not tested** |
 | MPE and MIDI 2.0 with a real controller | **not tested** |

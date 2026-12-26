@@ -58,7 +58,7 @@ mod tests {
         let lib = super::library();
         assert_eq!(lib.len(), on_disk, "run tools/gen_presets.py");
         for p in lib {
-            assert!(!p.name.is_empty() && !p.category.is_empty() && p.values.len() == 41, "{}", p.name);
+            assert!(!p.name.is_empty() && !p.category.is_empty() && p.values.len() == 45, "{}", p.name);
         }
     }
 }

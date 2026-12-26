@@ -93,7 +93,7 @@ fn preset_keys_match_the_parameters() {
     let p = KauaitarParams::new();
     let infos = p.param_infos();
     let lib = crate::presets::library();
-    assert_eq!(infos.len(), 41);
+    assert_eq!(infos.len(), 45);
     for q in lib {
         for (k, _) in &q.values {
             assert!(crate::ui::library::key_id(k).is_some(), "{}: {k}", q.name);
@@ -276,7 +276,7 @@ fn controllers_reach_the_guitar() {
             .script(move |s| {
                 s.set_param(P::Amp, 2.0);
                 s.set_param(P::Room, 0.0);
-                s.set_param(P::Reverb, 0.0);
+                s.set_param(P::Far, 0.0);
                 for v in pedal {
                     s.cc(11, *v);
                 }
@@ -328,7 +328,7 @@ fn process_is_allocation_free() {
     truce_core::rt::set_check_dealloc(true);
     assert_no_audio_alloc(|| {
         driver!(Plugin)
-            .duration(Duration::from_millis(400))
+            .duration(Duration::from_millis(520))
             .script(|s| {
                 s.cc(64, 1.0);
                 for n in [48, 55, 60, 64] {
@@ -353,8 +353,20 @@ fn process_is_allocation_free() {
                 s.note_on(70, 1.0);
                 s.set_param(P::Build, 2.0);
                 s.set_param(P::Chime, 1.0);
+                s.set_param(P::Steel, 2.0);
                 s.note_on(72, 0.8);
                 s.wait_ms(60);
+                // The other two amplifiers, both jacks, a vibrato that comes
+                // on, and somebody walking off with the second loudspeaker.
+                for (amp, jack) in [(3.0, 0.0), (3.0, 1.0), (4.0, 0.0), (4.0, 1.0)] {
+                    s.set_param(P::Amp, amp);
+                    s.set_param(P::Jack, jack);
+                    s.set_param(P::Tremolo, amp - 3.0);
+                    s.set_param(P::Mic, 0.5 * jack);
+                    s.set_param(P::Far, 1.0 - 0.5 * jack);
+                    s.set_param(P::FarAt, 5.0 * amp);
+                    s.wait_ms(30);
+                }
                 s.set_param(P::Amp, 2.0);
                 s.set_param(P::A4, 452.0);
                 s.set_param(P::Overlap, 1.0);
@@ -650,7 +662,7 @@ fn shoot(path: &str, params: &Arc<KauaitarParams>, w: u32, h: u32) {
 fn screenshots() {
     std::fs::create_dir_all("docs").unwrap();
     let params = Arc::new(KauaitarParams::new());
-    load(&params, "First Light");
+    load(&params, "Thirty-Five Feet");
     pose(&params, &[(3, 9.0, 0.30), (4, 9.0, 0.22), (5, 9.0, 0.34), (6, 9.0, 0.16)], false);
     shoot("docs/screenshot.png", &params, ui::WINDOW_W, ui::WINDOW_H);
     load(&params, "Koa Porch");
@@ -668,7 +680,7 @@ fn screenshots() {
 fn screenshot_sizes() {
     std::fs::create_dir_all("target/sizes").unwrap();
     let params = Arc::new(KauaitarParams::new());
-    let guitars = ["Hotel Terrace", "Western Swing", "Koa Porch"];
+    let guitars = ["Low Tide", "Western Swing", "Koa Porch"];
     for (i, (name, w, h)) in [
         ("default", ui::WINDOW_W, ui::WINDOW_H),
         ("small", 480, 380),

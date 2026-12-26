@@ -24,6 +24,7 @@
 //! the length behind the bar). The loop itself, which runs every sample, is
 //! in `pack.rs`, where several strings go through it side by side.
 
+use super::bar::Make;
 use super::pickup::Sense;
 use super::simd::F4;
 use super::strings::{SHELF_HZ, StringSpec};
@@ -42,6 +43,21 @@ const STIFF_TRIM: f64 = 1.12;
 /// ringing strings sits as far under them as in the recording (−30 dB).
 const BAR_NOISE: f32 = 0.8;
 
+/// The string also rings lengthwise. Those waves pass under the bar, which
+/// only rests on it, so their pitch belongs to the whole string and stays
+/// where it is while the note slides. Q of the first three resonances, and
+/// what each adds at its own pitch to the noise that drives it [MEASURED with
+/// a microphone over scraped wound strings: lines 50–90 Hz wide near 1.6 and
+/// 1.9 kHz, 4–9 dB above what surrounds them; that the pickup gets them in
+/// the same measure is INFER].
+const LONG_Q: f64 = 25.0;
+const LONG: [f32; 3] = [1.5, 0.8, 0.5];
+
+/// The bar coming down: speed (m/s) at full strength, and the seconds it
+/// takes to touch and to come to rest [INFER].
+const LAND_MPS: f32 = 0.11;
+const LAND_S: [f64; 2] = [0.10e-3, 1.5e-3];
+
 /// What the player and the bar ask of the string during one control tick.
 #[derive(Clone, Copy)]
 pub struct Touch {
@@ -59,6 +75,8 @@ pub struct Touch {
     pub noise: f32,
     /// Extra damping by a light or loose bar: nepers per round trip.
     pub bar_loss: f32,
+    /// What the bar is made of.
+    pub make: Make,
 }
 
 /// A pick stroke.
@@ -84,8 +102,11 @@ pub(super) struct Pick {
     release: u32,
     s: Stroke,
     k: usize,
-    /// Where the string is under the pick, m.
+    /// Where the string is under the pick, m: along the stroke, and across.
     y: [f32; 2],
+    /// The pick comes from outside the string's swing: how far away it
+    /// starts, m. Until it has caught the string it can only push it.
+    gap: f32,
     /// Contact stiffness and damping over the string's own 2Z (per sample).
     kappa: f32,
     rho: f32,
@@ -166,6 +187,18 @@ pub struct SteelString {
     ride_inc: f32,
     ride_amp: f32,
     ride_y: f32,
+    make: Make,
+    /// The contact of a soft bar: a one-pole low-pass, and its memory.
+    soft: f32,
+    soft_z: f32,
+    /// Lengthwise resonances: y = b·x + a₁·y₁ − a₂·y₂.
+    long_b: F4,
+    long_a: [F4; 2],
+    long_y: [F4; 2],
+    /// The bar coming down: what is left of its speed, and of the moment it
+    /// touches; and how both fade.
+    land: [f32; 2],
+    land_k: [f32; 2],
     rng: Rng,
     /// The pick has a chance of its own, so that turning the bar noise does
     /// not change the plucks.
@@ -304,6 +337,14 @@ impl SteelString {
             ride_inc: 0.0,
             ride_amp: 0.0,
             ride_y: 0.0,
+            make: Make::default(),
+            soft: 0.0,
+            soft_z: 0.0,
+            long_b: F4::splat(0.0),
+            long_a: [F4::splat(0.0); 2],
+            long_y: [F4::splat(0.0); 2],
+            land: [0.0; 2],
+            land_k: LAND_S.map(|t| (-1.0 / (t * fs)).exp() as f32),
             rng: Rng::new(seed.wrapping_mul(0x9E37_79B1) ^ 0x51EE_7000),
             rng_pick: Rng::new(seed.wrapping_mul(0x85EB_CA77) ^ 0x7E57),
             last: [0.0; 2],
@@ -333,6 +374,21 @@ impl SteelString {
             q: STIFF_TRIM * 12.0 * spec.b_open / (spec.f_open * spec.f_open) * fs.powi(3) / (8.0 * pi * pi * AP as f64),
             behind: 2.0 * spec.scale / spec.c * fs,
         };
+        // Lengthwise waves travel at √(EA/µ), ten times as fast.
+        let f = spec.c * spec.ea_over_t.sqrt() / (2.0 * spec.scale);
+        let (mut b, mut a1, mut a2) = ([0.0f32; 4], [0.0f32; 4], [0.0f32; 4]);
+        for k in 0..LONG.len() {
+            let w = 2.0 * pi * f * (k + 1) as f64 / fs;
+            if w < 0.8 * pi {
+                let r = (-0.5 * w / LONG_Q).exp();
+                a1[k] = (2.0 * r * w.cos()) as f32;
+                a2[k] = (r * r) as f32;
+                // As loud at its own pitch as what drives it.
+                b[k] = ((1.0 - r) * (1.0 - 2.0 * r * (2.0 * w).cos() + r * r).sqrt()) as f32 * LONG[k];
+            }
+        }
+        self.long_b = F4::new(b);
+        self.long_a = [F4::new(a1), F4::new(a2)];
         self.spec = spec;
         self.stale = true;
     }
@@ -376,6 +432,9 @@ impl SteelString {
         self.palm_left = 0;
         self.v2 = 0.0;
         self.back_lp = 0.0;
+        self.soft_z = 0.0;
+        self.long_y = [F4::splat(0.0); 2];
+        self.land = [0.0; 2];
         self.level = 0.0;
         self.active = false;
         self.quiet = 0;
@@ -401,6 +460,7 @@ impl SteelString {
             s,
             k: 0,
             y: [0.0; 2],
+            gap: -1.0,
             kappa: 1.0 / (stiff * fs),
             rho: 0.5 + 1.2 * hard,
             scrape: if self.spec.wound { 0.016 } else { 0.006 } * (0.3 + hard),
@@ -506,7 +566,21 @@ impl SteelString {
         // A hand goes lighter over a string that has nearly died.
         let ring = self.v2.sqrt();
         let press = (ring / (ring + 0.06)).sqrt();
+        if self.make != t.make {
+            self.make = t.make;
+            let hz = t.make.soft_hz;
+            self.soft = if hz > 0.0 { (-std::f32::consts::TAU * hz / self.fs).exp() } else { 0.0 };
+        }
         self.ride_amp = t.noise * press * self.spec.ridge as f32 * BAR_NOISE * (v / (v + 0.12));
+    }
+
+    /// The bar comes down on the string, `strength` 0..1.
+    pub fn land(&mut self, strength: f32) {
+        let v = LAND_MPS * strength * self.make.land;
+        self.land = [v, v];
+        self.active = true;
+        self.clean = false;
+        self.quiet = 0;
     }
 
     /// So short that what leaves the bridge would be back, or at the bar,
@@ -516,10 +590,40 @@ impl SteelString {
     }
 
     /// Anything going on at the bar's end: the bar riding over the windings,
-    /// the length of string behind it.
+    /// coming down, or the string still ringing lengthwise from it; and the
+    /// length of string behind it.
     #[inline(always)]
     fn at_bar(&self) -> (bool, f32) {
-        (self.ride_amp > 0.0 && self.ride_inc > 0.0, if self.back_len > 0 { leak(self.ghost) } else { 0.0 })
+        let riding = self.ride_amp > 0.0 && self.ride_inc > 0.0;
+        (riding || self.land[0] != 0.0 || self.rings_on(), if self.back_len > 0 { leak(self.ghost) } else { 0.0 })
+    }
+
+    /// The lengthwise resonances have something left (m/s).
+    #[inline(always)]
+    fn rings_on(&self) -> bool {
+        self.long_y[0].array().iter().any(|y| y.abs() > 1e-7)
+    }
+
+    /// What the bar does to the string's end, one sample of it, passed
+    /// through the contact and joined by what it sets off lengthwise.
+    #[inline(always)]
+    fn contact(&mut self, ride: f32) -> f32 {
+        let mut x = ride;
+        if self.land[0] != 0.0 {
+            // It touches in a tenth of a millisecond and has stopped after a
+            // few.
+            x += self.land[0] - self.land[1];
+            self.land = [self.land[0] * self.land_k[1], self.land[1] * self.land_k[0]];
+            if self.land[0] < 1e-7 {
+                self.land = [0.0; 2];
+            }
+        }
+        self.soft_z = x + self.soft * (self.soft_z - x);
+        let x = self.soft_z;
+        let y = self.long_b * F4::splat(x) + self.long_a[0] * self.long_y[0] - self.long_a[1] * self.long_y[1];
+        self.long_y = [y, self.long_y[0]];
+        let y = y.array();
+        x + y[0] + y[1] + y[2]
     }
 
     /// Height of the ridge under the bar at `t` ∈ [0, 1) of the way from one
@@ -528,7 +632,8 @@ impl SteelString {
     #[inline(always)]
     fn ridge(&self, t: F4) -> F4 {
         let k = F4::splat;
-        let (cusp, grain, rest) = if self.spec.wound { (4.0, 0.7, 0.667) } else { (0.0, 1.0, 0.0) };
+        let m = &self.make;
+        let (cusp, grain, rest) = if self.spec.wound { (4.0 * m.ride, 0.7 * m.grain, 0.667 * m.ride) } else { (0.0, m.grain, 0.0) };
         let r = k(self.ridge_a) + k(self.ridge_b - self.ridge_a) * t * t * (k(3.0) - k(2.0) * t);
         k(self.ride_amp) * (k(cusp) * t * (k(1.0) - t) - k(rest) + k(grain) * r)
     }
@@ -569,6 +674,7 @@ impl SteelString {
                 let y = self.ridge(k(self.ridge_ph + 4.0 * j as f32 * self.ride_inc) + step);
                 *hum = (y - y.after(before)) * k(self.fs);
                 before = y;
+                *hum = F4::new(hum.array().map(|x| self.contact(x)));
             }
             self.ride_y = before.array()[3];
             self.ridge_ph += TICK as f32 * self.ride_inc;
@@ -625,7 +731,7 @@ impl SteelString {
                 self.next_ridge();
             }
             let y = self.ridge(F4::splat(self.ridge_ph)).array()[0];
-            hum = (y - self.ride_y) * self.fs;
+            hum = self.contact((y - self.ride_y) * self.fs);
             self.ride_y = y;
             *air += hum;
         }
@@ -737,29 +843,55 @@ impl SteelString {
         }
     }
 
+    /// Where the string is, `k` samples from the bridge, m: the slopes of
+    /// both waves, added up from there.
+    fn bent(&self, k: usize) -> [f32; 2] {
+        let whole = (self.period as usize).max(2);
+        let mut y = [0.0f32; 2];
+        for j in 0..k.min(whole / 2) {
+            let r = self.buf[self.w.wrapping_sub(j + 1) & self.mask];
+            let l = self.buf[self.w.wrapping_sub(whole - j + 1) & self.mask];
+            y = [y[0] - r[0] - l[0], y[1] - r[1] - l[1]];
+        }
+        y.map(|y| y / self.fs)
+    }
+
     #[inline]
     fn pick_step(&mut self) {
         let Some(mut p) = self.pick else { return };
-        let free = self.at(p.k);
+        let [c, s] = p.s.dir;
+        // Along the stroke, and across it.
+        let turn = |v: [f32; 2]| [c * v[0] + s * v[1], c * v[1] - s * v[0]];
+        if p.gap < 0.0 {
+            // The pick comes from outside the swing of the string: a string
+            // that still rings is met on its way, knocks against the pick
+            // and is thrown back, until it is caught.
+            p.y = turn(self.bent(p.k));
+            let omega = std::f32::consts::TAU * self.fs / self.period;
+            let bow = (std::f32::consts::TAU * p.k as f32 / self.period).min(std::f32::consts::FRAC_PI_2).sin();
+            p.gap = (2.0 * (2.0 * self.v2).sqrt() * bow / omega).min(2.0 * p.s.pull);
+        }
+        let free = turn(self.at(p.k));
         let dt = 1.0 / self.fs;
         let t = (p.age as f32 / p.pull as f32).min(1.0);
         // The hand accelerates into the string.
+        let way = p.s.pull + p.gap;
         let ease = t * t * (3.0 - 2.0 * t);
         let speed = 6.0 * t * (1.0 - t) / p.pull as f32;
         let hold = if p.age < p.pull { 1.0 } else { 1.0 - (p.age - p.pull) as f32 / p.release as f32 };
         p.rough += 0.22 * (p.scrape * p.s.pull * self.rng_pick.bi() - p.rough);
-        let mut s = [0.0f32; 2];
+        let (want, want_v) = (way * ease - p.gap + p.rough, way * speed * self.fs);
+        // Spring and damper between pick and string, solved together with
+        // the string's own impedance. The pick pushes, it does not pull.
+        let f = p.kappa * self.fs * (want - p.y[0] - dt * free[0]) + p.rho * (want_v - free[0]);
+        let on = f > 0.0 && want > p.y[0];
+        let across = p.kappa * self.fs * (-p.y[1] - dt * free[1]) - p.rho * free[1];
+        let per = hold / (1.0 + p.rho + p.kappa);
+        let u = if on { [f * per, across * per] } else { [0.0; 2] };
         for a in 0..2 {
-            let want = p.s.dir[a] * (p.s.pull * ease + p.rough);
-            let want_v = p.s.dir[a] * p.s.pull * speed * self.fs;
-            // Spring and damper between pick and string, solved together
-            // with the string's own impedance.
-            let f = p.kappa * self.fs * (want - p.y[a] - dt * free[a]) + p.rho * (want_v - free[a]);
-            let u = f / (1.0 + p.rho + p.kappa) * hold;
-            s[a] = u;
-            p.y[a] += dt * (free[a] + u);
+            p.y[a] += dt * (free[a] + u[a]);
         }
-        self.push(p.k, s);
+        self.push(p.k, [c * u[0] - s * u[1], s * u[0] + c * u[1]]);
         p.age += 1;
         p.left -= 1;
         self.pick = if p.left == 0 { None } else { Some(p) };
@@ -786,8 +918,9 @@ impl SteelString {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::strings::StringSpec;
     use crate::dsp::TICK;
+    use crate::dsp::bar::Steel;
+    use crate::dsp::strings::StringSpec;
 
     const FS: f64 = 96_000.0;
 
@@ -805,7 +938,7 @@ mod tests {
             let mut s = SteelString::new(StringSpec::new(open, 0.5715, 440.0, 0.0, 0.0, FS), FS, 3);
             s.set_pickup(crate::dsp::pickup::HORSESHOE, 0.0445);
             let idle = SteelString::new(s.spec, FS, 4);
-            Self { s, idle, t: Touch { f0, speed: 0.0, mute: 0.0, mute_t60: 0.1, ghost: 0.0, noise: 0.0, bar_loss: 0.0 }, emf: vec![], force: vec![], mid: vec![] }
+            Self { s, idle, t: Touch { f0, speed: 0.0, mute: 0.0, mute_t60: 0.1, ghost: 0.0, noise: 0.0, bar_loss: 0.0, make: Make::default() }, emf: vec![], force: vec![], mid: vec![] }
         }
         pub fn run(&mut self, seconds: f64, mut each: impl FnMut(f64, &mut Touch)) {
             let ticks = (seconds * FS / TICK as f64) as usize;
@@ -825,6 +958,121 @@ mod tests {
 
     pub(super) fn stroke(pull: f32) -> Stroke {
         Stroke { pull, at: 0.115, hard: 0.6, dir: [0.82, 0.57], chime: false }
+    }
+
+    /// Mean power per hertz between two frequencies.
+    fn band(x: &[f32], from: f64, to: f64) -> f64 {
+        const N: usize = 8192;
+        let bin = FS / N as f64;
+        let (lo, hi) = ((from / bin).ceil() as usize, (to / bin) as usize);
+        let window: Vec<f64> = (0..N).map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).cos()).collect();
+        // A long band needs only some of its lines.
+        let step = ((hi - lo) / 60).max(1);
+        let (mut sum, mut n) = (0.0, 0.0);
+        for x in x.chunks_exact(N.min(x.len())) {
+            for k in (lo..=hi).step_by(step) {
+                let turn = std::f64::consts::TAU * k as f64 / N as f64;
+                let (mut re, mut im) = (0.0, 0.0);
+                for (i, x) in x.iter().enumerate() {
+                    let (s, c) = (turn * i as f64).sin_cos();
+                    let v = f64::from(*x) * window[i];
+                    re += v * c;
+                    im += v * s;
+                }
+                sum += re * re + im * im;
+                n += 1.0;
+            }
+        }
+        sum / n
+    }
+    fn db(a: f64, b: f64) -> f64 {
+        10.0 * (a / b).log10()
+    }
+
+    /// What the bar's ride over the windings adds to a string that rings:
+    /// the same pluck with and without, one taken from the other. The bar
+    /// speeds up on the way, so that the windings sing no note of their own.
+    fn scraped(make: Make, f0: f64) -> Vec<f32> {
+        let [with, without] = [1.0, 0.0].map(|noise| {
+            let mut r = Rig::new(48.0, f0);
+            r.t.make = make;
+            r.t.noise = noise;
+            r.s.pluck(stroke(1.0e-3));
+            r.run(1.5, |t, touch| {
+                touch.f0 = f0 * (1.0 + 0.02 * t);
+                touch.speed = 0.15 * (0.35 + 1.3 * t) as f32;
+            });
+            r.emf.split_off(24_000)
+        });
+        with.iter().zip(without).map(|(a, b)| a - b).collect()
+    }
+
+    /// Wherever the bar is, the scrape has a line whose pitch belongs to the
+    /// whole string.
+    #[test]
+    fn one_line_in_the_scrape_does_not_slide() {
+        let sp = Rig::new(48.0, 150.0).s.spec;
+        let f = sp.c * sp.ea_over_t.sqrt() / (2.0 * sp.scale);
+        assert!((1500.0..2600.0).contains(&f), "{f}");
+        // Bars here and there, so that the notes' own partials even out.
+        let (mut on, mut near) = (0.0, 0.0);
+        for f0 in [150.0, 163.0, 177.0, 194.0, 211.0, 230.0] {
+            let x = scraped(Make::default(), f0);
+            on += band(&x, f - 30.0, f + 30.0);
+            near += 0.5 * (band(&x, f - 260.0, f - 80.0) + band(&x, f + 80.0, f + 260.0));
+        }
+        println!("line at {f:.0} Hz, {:.1} dB above what is beside it", db(on, near));
+        assert!((4.0..14.0).contains(&db(on, near)));
+    }
+
+    /// Glass against chrome: 3 dB less, and more than that above 2 kHz.
+    #[test]
+    fn glass_is_softer_than_steel() {
+        let level = |m: Steel| {
+            let x = scraped(m.make(), 200.0);
+            (band(&x, 400.0, 1500.0), band(&x, 2000.0, 7000.0))
+        };
+        let (chrome, glass, brass) = (level(Steel::Chrome), level(Steel::Glass), level(Steel::Brass));
+        let (low, high) = (db(glass.0, chrome.0), db(glass.1, chrome.1));
+        println!("glass {low:.1} dB around 800 Hz, {high:.1} dB above 2 kHz; brass {:+.1}, {:+.1} dB", db(brass.0, chrome.0), db(brass.1, chrome.1));
+        assert!((-5.5..-2.0).contains(&low) && (-8.0..-4.5).contains(&high) && high < low);
+        assert!((0.3..3.0).contains(&db(brass.0, chrome.0)));
+    }
+
+    /// A pick that comes back to a string still ringing knocks against it
+    /// before it has caught it; the first note is as it always was.
+    #[test]
+    fn a_ringing_string_rattles_on_the_pick() {
+        let mut r = Rig::new(48.0, 180.0);
+        r.s.pluck(stroke(1.5e-3));
+        let pull = r.s.pick.as_ref().map_or(0, |p| p.pull as usize);
+        r.run(0.4, |_, _| {});
+        let from = r.emf.len();
+        r.s.pluck(stroke(1.5e-3));
+        r.run(0.1, |_, _| {});
+        // Above 2.5 kHz, worked out over the whole of it so that nothing
+        // starts with a step.
+        let mut f = [crate::dsp::Biquad::new(crate::dsp::Bq::Hp, 2500.0, 0.54, FS), crate::dsp::Biquad::new(crate::dsp::Bq::Hp, 2500.0, 1.31, FS)];
+        let y: Vec<f64> = r.emf.iter().map(|x| f.iter_mut().fold(f64::from(*x), |x, f| f.run(x)).powi(2)).collect();
+        let mean = |a: usize| y[a..a + pull].iter().sum::<f64>() / pull as f64;
+        let (first, before, again) = (mean(0), mean(from - pull), mean(from));
+        println!("above 2.5 kHz while the pick takes hold: {:.1} dB more on a ringing string", db(again, first));
+        assert!(db(again, first) > 6.0 && again > before);
+    }
+
+    /// The bar coming down is a small knock under the notes.
+    #[test]
+    fn the_bar_lands_softly() {
+        let peak = |r: &Rig| r.emf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let mut a = Rig::new(48.0, 180.0);
+        a.s.land(0.8);
+        a.run(0.5, |_, _| {});
+        let mut b = Rig::new(48.0, 180.0);
+        b.s.pluck(stroke(1.5e-3));
+        b.run(0.5, |_, _| {});
+        let under = 20.0 * (peak(&a) / peak(&b)).log10();
+        println!("landing {under:.1} dB against a pluck");
+        assert!((-45.0..-15.0).contains(&under));
     }
 
     #[test]

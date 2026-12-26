@@ -93,7 +93,7 @@ impl Circuit {
     pub fn new(fs: f64) -> Self {
         // 1 after the coil's resistance, 2 the hot end (after L), 3 between
         // the tone pot and its capacitor.
-        let mut net = Net::new(3, 1, HORSESHOE.r, 2, fs);
+        let mut net: Net = Net::new(3, 1, HORSESHOE.r, 2, fs);
         let e_l = net.l(1, 2, HORSESHOE.l);
         let e_c = net.c(2, 0, 700e-12);
         net.r(2, 0, 250e3); // volume pot, full up

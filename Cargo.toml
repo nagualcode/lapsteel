@@ -1,6 +1,6 @@
 [package]
 name = "kauaitar"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Kauaitar: a Hawaiian lap steel guitar modelled from the bar down"
 authors = ["Jardim Sonoro", "nagualcode"]

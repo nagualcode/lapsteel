@@ -8,9 +8,11 @@
 use super::Ctx;
 use super::paint::*;
 use super::plan::{CELL_H, Item, Kind};
+use crate::dsp::bar::Steel;
+use crate::dsp::engine::AmpMode;
 use crate::dsp::strings::TUNINGS;
 use crate::params::KauaitarParamsParamId as P;
-use crate::params::load_f32;
+use crate::params::{self, load_f32};
 use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::f32::consts::{PI, TAU};
 use truce::prelude::*;
@@ -37,15 +39,37 @@ fn same(a: P, b: P) -> bool {
     u32::from(a) == u32::from(b)
 }
 
+/// The amplifiers from the smallest to the largest, with the value each has
+/// in the parameter (where new ones were added at the end).
+pub const AMPS: [(AmpMode, &str); 5] = [(AmpMode::Combo, "Combo"), (AmpMode::Prewar, "Prewar"), (AmpMode::Lagoon, "Lagoon"), (AmpMode::Stage, "Stage"), (AmpMode::Line, "Line")];
+const GUITARS: [&str; 3] = ["Pan", "Plank", "Koa"];
+
+fn amp_index(a: AmpMode) -> usize {
+    params::AMPS.iter().position(|b| *b == a).unwrap_or(0)
+}
+
 /// Controls that do nothing on the chosen amplifier or guitar.
 pub fn asleep(ctx: &Ctx, id: P) -> bool {
-    let amp = enum_index(ctx, P::Amp, 3);
+    let any = |ps: &[P]| ps.iter().any(|p| same(*p, id));
+    let without = |p: P| ctx.get_param(p) < 0.002;
+    let amp = match params::AMPS[enum_index(ctx, P::Amp, params::AMPS.len())] {
+        AmpMode::Combo | AmpMode::Lagoon => any(&[P::Middle, P::Bright, P::Reverb]),
+        // One knob for the tone: the one for the bass.
+        AmpMode::Prewar => any(&[P::Middle, P::Treble, P::Bright, P::Reverb]),
+        AmpMode::Stage => false,
+        AmpMode::Line => any(&[P::Jack, P::Volume, P::Treble, P::Middle, P::Bass, P::Bright, P::Mic, P::Noise, P::Reverb]),
+    };
     let koa = enum_index(ctx, P::Build, 3) == 2;
-    let is = |p: P| same(p, id);
-    match amp {
-        0 if is(P::Middle) || is(P::Bright) => true,
-        2 if [P::Volume, P::Treble, P::Middle, P::Bass, P::Bright, P::Mic, P::Noise].into_iter().any(is) => true,
-        _ => koa && (is(P::PickupAt) || is(P::Tone)) || is(P::EchoTime) && ctx.get_param(P::Echo) < 0.002 || is(P::Speed) && ctx.get_param(P::Tremolo) < 0.002,
+    amp || koa && any(&[P::PickupAt, P::Tone]) || any(&[P::EchoTime]) && without(P::Echo) || any(&[P::Speed]) && without(P::Tremolo) || any(&[P::FarAt]) && without(P::Far)
+}
+
+/// What a knob is called on the chosen amplifier. One of them has a single
+/// control for the tone, and on another what goes up and down is the pitch.
+fn called(ctx: &Ctx, id: P, name: &'static str) -> &'static str {
+    match params::AMPS[enum_index(ctx, P::Amp, params::AMPS.len())] {
+        AmpMode::Prewar if same(id, P::Bass) => "Tone",
+        AmpMode::Lagoon if same(id, P::Tremolo) => "Warble",
+        _ => name,
     }
 }
 
@@ -87,22 +111,32 @@ fn drag_param(ui: &Ui, ctx: &Ctx, resp: &Response, id: P, along: Vec2) {
     }
 }
 
-/// One notch of a selector per 24 points of drag.
-fn drag_notches(ui: &Ui, ctx: &Ctx, resp: &Response, id: P, count: usize) {
+/// Notches of a selector the pointer has been dragged over, one per 24
+/// points.
+fn notches(ui: &Ui, resp: &Response) -> i32 {
     let acc_id = resp.id.with("acc");
+    let mut n = 0;
     if resp.dragged() {
         let mut acc: f32 = ui.ctx().data(|d| d.get_temp(acc_id)).unwrap_or(0.0);
         let d = moved(ui, resp);
         acc += d.x + d.y;
         if acc.abs() > 24.0 {
-            let cur = enum_index(ctx, id, count) as i32;
-            set_enum(ctx, id, (cur + acc.signum() as i32).clamp(0, count as i32 - 1) as usize, count);
+            n = acc.signum() as i32;
             acc = 0.0;
         }
         ui.ctx().data_mut(|d| d.insert_temp(acc_id, acc));
     }
     if resp.drag_stopped() {
         ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0f32));
+    }
+    n
+}
+
+fn drag_notches(ui: &Ui, ctx: &Ctx, resp: &Response, id: P, count: usize) {
+    let by = notches(ui, resp);
+    if by != 0 {
+        let cur = enum_index(ctx, id, count) as i32;
+        set_enum(ctx, id, (cur + by).clamp(0, count as i32 - 1) as usize, count);
     }
 }
 
@@ -223,10 +257,11 @@ pub fn control(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: C
     let key = ui.id().with(("control", u32::from(it.ids[0].0)));
     let (d, cap) = split(k, cell);
     match it.kind {
-        Kind::Slide | Kind::Ripple | Kind::Islands | Kind::Wave | Kind::Stone => several(ui, ctx, k, it, d, cap, accent, key),
+        Kind::Slide | Kind::Ripple | Kind::Islands | Kind::Wave | Kind::Stone | Kind::Palm => several(ui, ctx, k, it, d, cap, accent, key),
         Kind::Guitars | Kind::Amps => choice(ui, ctx, k, it, cell, accent, key),
         Kind::Tuning => tuning(ui, ctx, k, it, cell, accent, key),
-        Kind::Overlap | Kind::Eye | Kind::Star | Kind::Spark => switch(ui, ctx, k, it, cell, accent, key),
+        Kind::Overlap | Kind::Eye | Kind::Star | Kind::Spark | Kind::Jacks => switch(ui, ctx, k, it, cell, accent, key),
+        Kind::Steel => steel(ui, ctx, k, it, cell, accent, key),
         _ => {
             let (id, name) = it.ids[0];
             let resp = ui.interact(cell, key, Sense::click_and_drag());
@@ -545,7 +580,7 @@ fn several(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, d: Rect, cap: Rect, accen
         let resp = ui.interact(r, key.with(("name", i)), Sense::click_and_drag());
         drag_param(ui, ctx, &resp, id, UP);
         hot_name[i] = resp.hovered() || resp.dragged();
-        caption(ui.painter(), k, r, name, &ctx.format_param(id), tint(k, accent, hot_name[i], asleep(ctx, id)));
+        caption(ui.painter(), k, r, called(ctx, id, name), &ctx.format_param(id), tint(k, accent, hot_name[i], asleep(ctx, id)));
     }
     let g = k.g;
     let b = grip(k);
@@ -650,6 +685,40 @@ fn several(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, d: Rect, cap: Rect, accen
             pt.circle_filled(thrown, 1.25 * b, t.solid);
             ball(pt, k, first, b, held(0) || hot_name[0] || hot_name[1], false);
         }
+        // The amplifier on the beach, and somewhere along it a palm with the
+        // other loudspeaker in its crown. Turned down, it is a coconut in
+        // the sand.
+        Kind::Palm => {
+            let top = hs[0].pos(ctx);
+            let sand = d.bottom() - 5.0;
+            seg(pt, pos2(d.left(), sand), pos2(d.right(), sand), lw, t.ink);
+            // A mark every five metres.
+            let Some((_, near, far)) = hs[0].x else { return };
+            for m in [5.0f32, 10.0, 15.0, 20.0] {
+                let x = lerp(near, far, (m - 2.0) / 18.0);
+                seg(pt, pos2(x, sand), pos2(x, sand + 4.0), 0.6 * lw, t.ink);
+            }
+            let side = 0.30 * h;
+            let amp = around(pos2(d.left() + 0.55 * side, sand - 0.5 * side), side, side);
+            pt.rect_filled(amp, CornerRadius::same(2), t.solid);
+            pt.circle_filled(amp.center(), 0.30 * side, t.fill);
+            let up = v(0);
+            if up > 0.002 {
+                let foot = pos2(top.x + 0.10 * h, sand);
+                let bend = |u: f32| pos2(lerp(foot.x, top.x, u) - 0.10 * h * (PI * u).sin(), lerp(foot.y, top.y, u));
+                line(pt, curve(20, bend), 1.5 * lw, t.ink);
+                let long = (0.20 + 0.16 * up) * h;
+                for (i, a) in [-2.95f32, -2.45, -1.85, -1.25, -0.70, -0.15].into_iter().enumerate() {
+                    let leaf = |s: f32| curve(12, |u| {
+                        let droop = 0.42 * long * u * u;
+                        let fat = 0.11 * long * (PI * u.powf(0.7)).sin();
+                        top + long * u * vec2(a.cos(), 0.75 * a.sin()) + vec2(-s * fat * a.sin(), droop + s * fat * a.cos())
+                    });
+                    ribbon(pt, &leaf(-1.0), &leaf(1.0), if i % 2 == 0 { g.green } else { mix(g.green, g.solid, 0.25) });
+                }
+            }
+            ball(pt, k, top, b, held(0) || hot_name[0] || hot_name[1], false);
+        }
         _ => {}
     }
 }
@@ -680,6 +749,7 @@ pub fn grounds(kind: Kind, k: Look, d: Rect) -> Vec<Handle> {
             .collect(),
         Kind::Wave => vec![Handle { x: Some((P::Speed, l + 0.24 * w, r - 1.4 * b)), y: Some((P::Tremolo, t + 0.56 * h, t + b)), rest: d.center() }],
         Kind::Stone => vec![Handle { x: Some((P::EchoTime, l + 8.0 + 0.16 * w, l + 0.70 * w)), y: Some((P::Echo, d.bottom() - 6.0 - b, t + b)), rest: d.center() }],
+        Kind::Palm => vec![Handle { x: Some((P::FarAt, l + 0.30 * h + 2.6 * b, r - 2.0 * b)), y: Some((P::Far, d.bottom() - 5.0 - b, t + 0.20 * h)), rest: d.center() }],
         _ => Vec::new(),
     }
 }
@@ -742,6 +812,20 @@ fn switch(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color3
                 pt.circle_filled(c, 0.10 * m, g.red);
             }
         }
+        Kind::Jacks => {
+            // The plug is in one of them.
+            for (x, sel) in [(-0.24f32, !on), (0.24, on)] {
+                let p = c + vec2(x * m, 0.12 * m);
+                let r = 0.17 * m * if sel { swell } else { 1.0 };
+                pt.circle_filled(p, r, if sel { t.solid } else { t.track });
+                pt.circle_filled(p, 0.42 * r, if sel { t.fill } else { k.g.wash });
+                if sel {
+                    let up = curve(14, |u| p + vec2(0.16 * m * -(0.5 * PI * u).sin() * x.signum() * u, -0.56 * m * u));
+                    line(pt, up, 1.5 * lw, if t.off { t.fill } else { g.red });
+                    pt.circle_filled(p, 0.42 * r, if t.off { t.fill } else { g.red });
+                }
+            }
+        }
         _ => {
             // Four long points: the glint on a wave.
             let r = 0.48 * m * swell;
@@ -761,29 +845,79 @@ fn switch(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color3
     caption(pt, k, cap, name, &ctx.format_param(id), t);
 }
 
+/// The bar: a click takes the next one out of the box.
+fn steel(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color32, key: egui::Id) {
+    let (id, name) = it.ids[0];
+    let n = params::STEELS.len();
+    let cur = enum_index(ctx, id, n);
+    let resp = ui.interact(cell, key, Sense::click_and_drag());
+    drag_notches(ui, ctx, &resp, id, n);
+    if resp.clicked() {
+        set_enum(ctx, id, (cur + 1) % n, n);
+    }
+    let (d, cap) = split(k, cell);
+    let t = tint(k, accent, resp.hovered() || resp.dragged(), false);
+    let pt = ui.painter();
+    let (c, m) = (d.center(), d.width().min(d.height()));
+    let (skin, glint) = metal(k, params::STEELS[cur]);
+    let half = 0.34 * m * if t.hot { 1.08 } else { 1.0 };
+    let w = 0.36 * m;
+    // Lying across, one end round, the other flat.
+    let (a, z) = (c + vec2(-half, 0.45 * half), c + vec2(half, -0.45 * half));
+    pt.circle_filled(z, 0.5 * w + 0.6 * k.line(), t.ink);
+    pt.add(Shape::line(vec![a, z], Stroke::new(w + 1.2 * k.line(), t.ink)));
+    pt.circle_filled(z, 0.5 * w, skin);
+    pt.add(Shape::line(vec![a + (z - a) * 0.02, z], Stroke::new(w, skin)));
+    let up = vec2(-0.13 * w, -0.24 * w);
+    line(pt, vec![a + up + (z - a) * 0.12, z + up], 0.13 * w, glint);
+    // The other two, waiting.
+    for i in 0..n {
+        let p = pos2(c.x + (i as f32 - 1.0) * 0.20 * m, d.bottom() - 3.0);
+        pt.circle_filled(p, if i == cur { 0.055 * m } else { 0.035 * m }, if i == cur { k.g.red } else { t.track });
+    }
+    caption(pt, k, cap, name, &ctx.format_param(id), t);
+}
+
+/// What a bar looks like: its skin, and the light on it.
+pub fn metal(k: Look, s: Steel) -> (Color32, Color32) {
+    let g = k.g;
+    match s {
+        Steel::Chrome => (g.solid, g.paper),
+        Steel::Brass => (mix(g.yellow, g.solid, 0.18), mix(g.yellow, g.paper, 0.6)),
+        Steel::Glass => (mix(g.blue, g.paper, 0.55), g.paper),
+    }
+}
+
 /// A few shapes to choose from, each with its name.
 fn choice(ui: &mut Ui, ctx: &Ctx, k: Look, it: &Item, cell: Rect, accent: Color32, key: egui::Id) {
     let id = it.ids[0].0;
-    let names: [&str; 3] = if it.kind == Kind::Guitars { ["Pan", "Plank", "Koa"] } else { ["Combo", "Stage", "Line"] };
+    let guitars = it.kind == Kind::Guitars;
+    // Names in the order they stand in, and the value behind each.
+    let shelf: Vec<(usize, &str)> = if guitars { GUITARS.into_iter().enumerate().collect() } else { AMPS.iter().map(|(a, name)| (amp_index(*a), *name)).collect() };
+    let n = shelf.len();
+    let value = enum_index(ctx, id, n);
+    let cur = shelf.iter().position(|(v, _)| *v == value).unwrap_or(0);
     let all = ui.interact(cell, key, Sense::drag());
-    drag_notches(ui, ctx, &all, id, 3);
-    let cur = enum_index(ctx, id, 3);
-    let w = cell.width() / 3.0;
+    let by = notches(ui, &all);
+    if by != 0 {
+        set_enum(ctx, id, shelf[(cur as i32 + by).clamp(0, n as i32 - 1) as usize].0, n);
+    }
+    let w = cell.width() / n as f32;
     let name_h = (17.0 * k.s).max(16.0);
-    // One size for all three names: the one that fits the widest.
-    let size = names.iter().map(|n| fit(ui.painter(), n, k.strong(15.0), w - 2.0).size).fold(f32::MAX, f32::min);
-    for (i, name) in names.iter().enumerate() {
+    // One size for all the names: the one that fits the widest.
+    let size = shelf.iter().map(|(_, name)| fit(ui.painter(), name, k.strong(15.0), w - 2.0).size).fold(f32::MAX, f32::min);
+    for (i, &(v, name)) in shelf.iter().enumerate() {
         let r = Rect::from_min_size(pos2(cell.left() + i as f32 * w, cell.top()), vec2(w, cell.height()));
         let resp = ui.interact(r, key.with(i), Sense::click());
         if resp.clicked() {
-            set_enum(ctx, id, i, 3);
+            set_enum(ctx, id, v, n);
         }
         let on = i == cur;
         let pt = ui.painter();
         let g = k.g;
         let d = Rect::from_min_max(r.min + vec2(3.0, 3.0), pos2(r.right() - 3.0, r.bottom() - name_h - 3.0));
         let (body, trim) = if on { (accent, g.solid) } else { (if resp.hovered() { g.faint } else { mix(g.wash, g.faint, 0.55) }, g.wash) };
-        if it.kind == Kind::Guitars { guitar(pt, d, i, body, trim, k.line()) } else { amplifier(pt, d, i, body, trim, k.line()) }
+        if guitars { guitar(pt, d, i, body, trim, k.line()) } else { amplifier(pt, d, AMPS[i].0, body, trim, k.line()) }
         let font = egui::FontId { size, ..if on { k.strong(15.0) } else { k.name(15.0) } };
         text(pt, k, pos2(r.center().x, r.bottom() - 1.0), Align2::CENTER_BOTTOM, name, font, if on || resp.hovered() { g.ink } else { g.dim }, w - 2.0);
     }
@@ -824,21 +958,44 @@ pub fn koa(u: f32) -> f32 {
     (0.055 + 0.120 * bump(0.55, 0.13) + 0.195 * bump(0.84, 0.15)) * end
 }
 
-fn amplifier(pt: &Painter, d: Rect, i: usize, body: Color32, trim: Color32, lw: f32) {
+/// The amplifiers, none of them like any that was ever sold.
+fn amplifier(pt: &Painter, d: Rect, a: AmpMode, body: Color32, trim: Color32, lw: f32) {
     let c = d.center();
     let m = d.width().min(d.height());
-    match i {
-        0 => {
-            pt.rect_filled(around(c, 0.74 * m, 0.80 * m), CornerRadius::same(3), body);
-            pt.circle_filled(c + vec2(0.0, 0.08 * m), 0.22 * m, trim);
+    let cabinet = |w: f32, h: f32| pt.rect_filled(around(c, w * m, h * m), CornerRadius::same(3), body);
+    match a {
+        AmpMode::Combo => {
+            cabinet(0.66, 0.70);
+            pt.circle_filled(c + vec2(0.0, 0.07 * m), 0.19 * m, trim);
         }
-        1 => {
-            pt.rect_filled(around(c, 1.02 * m, 0.70 * m), CornerRadius::same(3), body);
+        // A suitcase, and in the middle of the cone the coil that is its
+        // magnet.
+        AmpMode::Prewar => {
+            seg(pt, c + vec2(-0.13 * m, -0.47 * m), c + vec2(0.13 * m, -0.47 * m), 1.3 * lw, body);
+            cabinet(0.84, 0.84);
+            pt.circle_filled(c, 0.31 * m, trim);
+            pt.circle_filled(c, 0.19 * m, body);
+            pt.circle_filled(c, 0.09 * m, trim);
+        }
+        // Two cones, and a wave that runs through both.
+        AmpMode::Lagoon => {
+            cabinet(1.0, 0.78);
             for s in [-1.0, 1.0] {
-                pt.circle_filled(c + vec2(0.24 * s * m, 0.05 * m), 0.18 * m, trim);
+                pt.circle_filled(c + vec2(0.24 * s * m, 0.10 * m), 0.17 * m, trim);
+            }
+            line(pt, curve(30, |u| c + vec2((0.84 * u - 0.42) * m, (-0.23 + 0.055 * (TAU * 2.5 * u).sin()) * m)), 0.8 * lw, trim);
+        }
+        // Two cones under a row of knobs.
+        AmpMode::Stage => {
+            cabinet(1.06, 0.94);
+            for s in [-1.0, 1.0] {
+                pt.circle_filled(c + vec2(0.25 * s * m, 0.13 * m), 0.21 * m, trim);
+            }
+            for i in 0..5 {
+                pt.circle_filled(c + vec2((i as f32 - 2.0) * 0.19 * m, -0.32 * m), 0.035 * m + 0.4, trim);
             }
         }
-        _ => {
+        AmpMode::Line => {
             // A plug, and nothing after it.
             seg(pt, c + vec2(-0.42 * m, 0.0), c + vec2(0.0, 0.0), 1.6 * lw, body);
             pt.rect_filled(around(c + vec2(0.12 * m, 0.0), 0.30 * m, 0.26 * m), CornerRadius::same(2), body);

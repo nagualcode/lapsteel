@@ -23,6 +23,9 @@ const KEYS_PER_STRING: usize = 6;
 /// Nobody slides further than an octave: a key beyond that is another
 /// string's business (a melody over a held bass note).
 const REACH: f32 = 12.5;
+/// Further than this (semitones) between two picked notes, the hand lifts the
+/// bar and puts it down again.
+const HOP_ST: f32 = 2.5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Overlap {
@@ -175,6 +178,11 @@ pub struct Player {
     /// stops now.
     pub lift: [bool; NS],
     lifted: [bool; NS],
+    /// Strings the bar comes down on now, and how hard (0: none).
+    pub land: [f32; NS],
+    landing: [f32; NS],
+    /// This gesture puts the bar down, rather than sliding it over.
+    put_down: bool,
 }
 
 impl Player {
@@ -230,6 +238,9 @@ impl Player {
             due: [None; NS],
             lift: [false; NS],
             lifted: [false; NS],
+            land: [0.0; NS],
+            landing: [0.0; NS],
+            put_down: false,
         }
     }
 
@@ -253,6 +264,8 @@ impl Player {
         self.due = [None; NS];
         self.lift = [false; NS];
         self.lifted = [false; NS];
+        self.land = [0.0; NS];
+        self.landing = [0.0; NS];
         self.sustain = false;
         self.bar_age = 1e3;
         self.gesture_age = 1e3;
@@ -563,6 +576,14 @@ impl Player {
         let at = (at - self.gesture_age).max(0.0);
         self.in_gesture += 1;
         self.lifted[s] |= old.state != State::Idle && !same;
+        // Nearby the bar slides over; from afar, or after a rest, it is put
+        // down, on every string of a chord.
+        if self.in_gesture == 1 || away.abs() > HOP_ST {
+            self.put_down = self.bar_age > PHRASE_S || away.abs() > HOP_ST;
+        }
+        if self.put_down && !same {
+            self.landing[s] = (0.35 + 0.65 * vel) * (1.0 + 0.3 * k.loose * self.rng.gauss()).clamp(0.5, 1.6);
+        }
         self.bar = fret;
         self.bar_age = 0.0;
         self.pending[s] = Some(Pending { at, stroke });
@@ -720,6 +741,7 @@ impl Player {
             out[s] = Order { pitch: st, speed: v.abs() + 0.10 * roll_v.min(0.4), mute: f.mute, live: f.state != State::Idle };
         }
         self.lift = std::mem::take(&mut self.lifted);
+        self.land = std::mem::take(&mut self.landing);
         // Strokes whose time has come.
         for i in 0..NS {
             self.due[i] = None;
@@ -819,6 +841,28 @@ mod tests {
         p.note_on(67, 0.7, 0, &k);
         let (_, n) = run(&mut p, &k, 0.1);
         assert_eq!(n, 1);
+    }
+
+    /// The bar is put down for a first note and for one far away, and slides
+    /// over to one nearby.
+    #[test]
+    fn the_bar_comes_down_where_it_was_lifted() {
+        let k = hands();
+        let mut p = player();
+        let lands = |p: &mut Player, keys: &[u8]| {
+            for &key in keys {
+                p.note_on(key, 0.7, 0, &k);
+            }
+            let n: usize = (0..1200).map(|_| (p.tick(1.0 / 6000.0, &k, &[true; NS]), p.land.iter().filter(|l| **l > 0.0).count()).1).sum();
+            for &key in keys {
+                p.note_off(key, 0, &k);
+            }
+            run(p, &k, 0.15);
+            n
+        };
+        assert_eq!(lands(&mut p, &[69]), 1, "after a rest");
+        assert_eq!(lands(&mut p, &[70]), 0, "next door");
+        assert!(lands(&mut p, &[72, 76, 79]) > 1, "far away, a chord");
     }
 
     /// A chord slides to a chord without crossing strings, whatever the

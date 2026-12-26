@@ -21,6 +21,8 @@ pub enum Kind {
     Ripple,
     /// The windings the bar runs over.
     Windings,
+    /// The bar itself: chrome, brass or glass.
+    Steel,
     /// A shape that is less and less sure of itself.
     Amoeba,
     /// One eye per finger.
@@ -47,6 +49,8 @@ pub enum Kind {
     Fork,
     // The amplifier.
     Amps,
+    /// Two jacks and one plug.
+    Jacks,
     Sun,
     /// Bass, middle, treble: three islands.
     Islands,
@@ -61,6 +65,8 @@ pub enum Kind {
     Coil,
     /// Echo: a stone skipping over the water.
     Stone,
+    /// A second loudspeaker, on top of a palm: how loud, how far away.
+    Palm,
     Rainbow,
     Ladder,
 }
@@ -83,7 +89,7 @@ pub struct Group {
 
 /// Everything but the two places along the string, which have a string to
 /// themselves under the picture.
-pub const GROUPS: [Group; 4] = [
+pub const GROUPS: [Group; 5] = [
     Group {
         title: "Bar",
         items: &[
@@ -93,6 +99,7 @@ pub const GROUPS: [Group; 4] = [
             item(Kind::Moon, 1, &[(P::Ghost, "Ghost")]),
             item(Kind::Ripple, 3, &[(P::Delay, "Wait"), (P::Vibrato, "Vibrato"), (P::Rate, "Rate")]),
             item(Kind::Windings, 1, &[(P::BarNoise, "Noise")]),
+            item(Kind::Steel, 1, &[(P::Steel, "Bar")]),
             item(Kind::Amoeba, 1, &[(P::Loose, "Loose")]),
             item(Kind::Eye, 1, &[(P::Mpe, "MPE")]),
         ],
@@ -121,16 +128,23 @@ pub const GROUPS: [Group; 4] = [
     Group {
         title: "Amp",
         items: &[
-            item(Kind::Amps, 2, &[(P::Amp, "Amp")]),
+            item(Kind::Amps, 4, &[(P::Amp, "Amp")]),
+            item(Kind::Jacks, 1, &[(P::Jack, "Input")]),
+            item(Kind::Foot, 1, &[(P::Pedal, "Pedal")]),
+            item(Kind::Hairpin, 1, &[(P::Swell, "Swell")]),
             item(Kind::Sun, 1, &[(P::Volume, "Volume")]),
             item(Kind::Islands, 3, &[(P::Bass, "Bass"), (P::Middle, "Middle"), (P::Treble, "Treble")]),
             item(Kind::Spark, 1, &[(P::Bright, "Bright")]),
+            item(Kind::Wave, 2, &[(P::Tremolo, "Tremolo"), (P::Speed, "Speed")]),
+            item(Kind::Coil, 1, &[(P::Reverb, "Spring")]),
             item(Kind::Cone, 1, &[(P::Mic, "Mic")]),
             item(Kind::Swarm, 1, &[(P::Noise, "Hum")]),
-            item(Kind::Wave, 2, &[(P::Tremolo, "Tremolo"), (P::Speed, "Speed")]),
-            item(Kind::Foot, 1, &[(P::Pedal, "Pedal")]),
-            item(Kind::Hairpin, 1, &[(P::Swell, "Swell")]),
-            item(Kind::Coil, 1, &[(P::Reverb, "Spring")]),
+        ],
+    },
+    Group {
+        title: "Hall",
+        items: &[
+            item(Kind::Palm, 2, &[(P::Far, "Speaker 2"), (P::FarAt, "Distance")]),
             item(Kind::Stone, 2, &[(P::Echo, "Echo"), (P::EchoTime, "Time")]),
             item(Kind::Rainbow, 1, &[(P::Room, "Room")]),
             item(Kind::Ladder, 1, &[(P::Output, "Output")]),
@@ -230,14 +244,16 @@ pub struct Plan {
 }
 
 /// Bands of groups, and how many lines of controls each of them gets.
-const SHAPES: [&[(&[usize], usize)]; 7] = [
-    &[(&[0, 1, 2, 3], 2)],
-    &[(&[0, 1, 2, 3], 3)],
-    &[(&[0, 1, 2], 2), (&[3], 2)],
-    &[(&[0, 1, 2], 2), (&[3], 3)],
-    &[(&[0, 1], 2), (&[2, 3], 3)],
-    &[(&[0, 1], 3), (&[2, 3], 4)],
-    &[(&[0], 2), (&[1, 2], 2), (&[3], 3)],
+const SHAPES: [&[(&[usize], usize)]; 9] = [
+    &[(&[0, 1, 2, 3, 4], 2)],
+    &[(&[0, 1, 2, 3, 4], 3)],
+    &[(&[0, 1, 2], 2), (&[3, 4], 2)],
+    &[(&[0, 1, 2], 2), (&[3, 4], 3)],
+    &[(&[0, 1, 2], 3), (&[3, 4], 3)],
+    &[(&[0, 1], 2), (&[2, 4], 2), (&[3], 2)],
+    &[(&[0, 1], 3), (&[2, 4], 3), (&[3], 3)],
+    &[(&[0], 2), (&[1, 2], 2), (&[3], 3), (&[4], 1)],
+    &[(&[0, 1], 2), (&[2, 4], 2), (&[3], 3)],
 ];
 
 /// Of all the arrangements and sizes that fit, the one that balances large
@@ -298,7 +314,7 @@ pub fn plan(win: Rect) -> Plan {
     // Tabs: the tab is the title. As few lines as the width allows; the
     // picture gets what the largest group leaves.
     let tab_h = 34.0;
-    let need = |s: f32| (0..4).map(|g| (1..=6).find(|&r| lines(g, r).1 as f32 * (CELL_W * s).max(MIN_CELL) + 2.0 * MARGIN <= w).unwrap_or(6)).collect::<Vec<_>>();
+    let need = |s: f32| (0..GROUPS.len()).map(|g| (1..=6).find(|&r| lines(g, r).1 as f32 * (CELL_W * s).max(MIN_CELL) + 2.0 * MARGIN <= w).unwrap_or(6)).collect::<Vec<_>>();
     let mut pick: Option<(f32, f32)> = None;
     let mut s = MIN_S;
     while s < 1.7 {
@@ -325,7 +341,7 @@ pub fn plan(win: Rect) -> Plan {
     let body = Rect::from_min_max(pos2(inner.left(), tabs.bottom() + 4.0), inner.max);
     // Fewer controls than on the fullest page: more lines, so that each has
     // more room, as long as the lines stay as high as they were.
-    let groups = (0..4)
+    let groups = (0..GROUPS.len())
         .map(|g| {
             let room = |r: usize| (body.width() / lines(g, r).1 as f32).min(body.height() / r as f32 - 0.33 * CELL_H * s);
             let rows = (rows[g]..=6).filter(|&r| body.height() / r as f32 >= 0.99 * row_h).max_by(|a, b| room(*a).total_cmp(&room(*b))).unwrap_or(rows[g]);

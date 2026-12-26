@@ -186,14 +186,18 @@ fn every_control_answers() {
                 let factory = ctx.get_param(id);
                 let (d, cap) = split(k, cell);
                 match it.kind {
-                    Kind::Overlap | Kind::Eye | Kind::Star | Kind::Spark => {
+                    Kind::Overlap | Kind::Eye | Kind::Star | Kind::Spark | Kind::Jacks | Kind::Steel => {
                         click(&egui, &ctx, SIZE, cell.center());
                         assert_ne!(ctx.get_param(id), factory, "{name} does not switch");
                     }
                     Kind::Guitars | Kind::Amps => {
-                        for (j, u) in [(2, 5.0), (1, 3.0), (0, 1.0)] {
-                            click(&egui, &ctx, SIZE, pos2(cell.left() + u / 6.0 * cell.width(), cell.center().y));
-                            assert_eq!(ctx.get_param(id), j as f32 / 2.0, "{name} {j}");
+                        // What stands where, left to right.
+                        let order: &[usize] = if it.kind == Kind::Guitars { &[0, 1, 2] } else { &[0, 3, 4, 1, 2] };
+                        let n = order.len();
+                        for (at, value) in order.iter().enumerate().rev() {
+                            let u = (at as f32 + 0.5) / n as f32;
+                            click(&egui, &ctx, SIZE, pos2(cell.left() + u * cell.width(), cell.center().y));
+                            assert_eq!(ctx.get_param(id), *value as f32 / (n - 1) as f32, "{name} {value}");
                         }
                     }
                     Kind::Tuning => {
@@ -229,7 +233,7 @@ fn every_control_answers() {
 /// pointer exactly, and sets what it is on.
 #[test]
 fn handles_follow_the_pointer() {
-    for (kind, id) in [(Kind::Slide, P::Glide), (Kind::Ripple, P::Vibrato), (Kind::Islands, P::Middle), (Kind::Wave, P::Tremolo), (Kind::Stone, P::Echo)] {
+    for (kind, id) in [(Kind::Slide, P::Glide), (Kind::Ripple, P::Vibrato), (Kind::Islands, P::Middle), (Kind::Wave, P::Tremolo), (Kind::Stone, P::Echo), (Kind::Palm, P::Far)] {
         let (it, cell, k) = find(SIZE, id);
         assert_eq!(it.kind, kind);
         let hs = grounds(kind, k, split(k, cell).0);
@@ -277,13 +281,34 @@ fn tabs_answer() {
     frame(&egui, &ctx, size, vec![]);
     let p = plan(window(size));
     let tabs = p.tabs.expect("tabs in a small window");
-    click(&egui, &ctx, size, pos2(tabs.left() + 0.875 * tabs.width(), tabs.center().y));
+    click(&egui, &ctx, size, pos2(tabs.left() + 0.7 * tabs.width(), tabs.center().y));
     // The amplifier is up: drag its volume.
     let before = ctx.get_param(P::Volume);
     let (_, cell, _) = find(size, P::Volume);
     drag(&egui, &ctx, size, cell.center(), vec2(0.0, -40.0));
     let after = ctx.get_param(P::Volume);
     assert!(after > before + 0.1, "volume {before} -> {after}");
+}
+
+/// A preset sets every parameter there is, by a name the editor knows and
+/// the renderer too, to a value within its range.
+#[test]
+fn presets_know_every_parameter() {
+    let infos = KauaitarParams::new().param_infos();
+    for p in presets::library() {
+        let mut ids: Vec<u32> = Vec::new();
+        for (key, v) in &p.values {
+            let id: u32 = library::key_id(key).unwrap_or_else(|| panic!("{}: {key}", p.name)).into();
+            let range = &infos.iter().find(|i| i.id == id).expect("a parameter").range;
+            let back = range.denormalize(range.normalize(*v));
+            assert!((back - v).abs() < 1e-3 * v.abs().max(1.0), "{}: {key} = {v} becomes {back}", p.name);
+            assert!(crate::params::set_named(&mut Default::default(), key, *v), "{key}");
+            ids.push(id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), infos.len(), "{}", p.name);
+    }
 }
 
 /// Every parameter has a place in the editor, and only one.

@@ -1,6 +1,7 @@
 //! The controls (automatable parameters) and the lock-free channel
 //! between the audio thread and the editor.
 
+use crate::dsp::bar::Steel;
 use crate::dsp::engine::{AmpMode, Build, Controls};
 use crate::dsp::player::{Hands, Overlap};
 use crate::dsp::stage_amp::AmpKnobs;
@@ -13,6 +14,13 @@ use truce::prelude::*;
 pub enum OverlapP {
     Slide,
     Pick,
+}
+
+#[derive(ParamEnum)]
+pub enum SteelP {
+    Chrome,
+    Brass,
+    Glass,
 }
 
 #[derive(ParamEnum)]
@@ -47,10 +55,21 @@ pub enum AmpP {
     Combo,
     Stage,
     Line,
+    Prewar,
+    Lagoon,
 }
 
+#[derive(ParamEnum)]
+pub enum JackP {
+    #[name = "1"]
+    First,
+    #[name = "2"]
+    Second,
+}
+
+pub const STEELS: [Steel; 3] = [Steel::Chrome, Steel::Brass, Steel::Glass];
 pub const BUILDS: [Build; 3] = [Build::Pan, Build::Plank, Build::Koa];
-pub const AMPS: [AmpMode; 3] = [AmpMode::Combo, AmpMode::Stage, AmpMode::Line];
+pub const AMPS: [AmpMode; 5] = [AmpMode::Combo, AmpMode::Stage, AmpMode::Line, AmpMode::Prewar, AmpMode::Lagoon];
 
 #[derive(Params)]
 pub struct KauaitarParams {
@@ -74,6 +93,9 @@ pub struct KauaitarParams {
     /// Hum of the bar over the windings, 100 % as measured.
     #[param(name = "Bar Noise", short_name = "BarNoise", group = "Bar", range = "linear(0, 3)", default = 1.0, unit = "%")]
     pub bar_noise: FloatParam,
+    /// What the bar is made of.
+    #[param(name = "Bar Material", short_name = "Material", group = "Bar", default = 0)]
+    pub steel: EnumParam<SteelP>,
     /// The length of string behind the bar, left to ring.
     #[param(name = "Ghost", group = "Bar", range = "linear(0, 1)", default = 0.2, unit = "%")]
     pub ghost: FloatParam,
@@ -130,6 +152,10 @@ pub struct KauaitarParams {
     pub swell: FloatParam,
     #[param(name = "Amp", group = "Amp", default = 0)]
     pub amp: EnumParam<AmpP>,
+    /// Which of its two jacks. The second is the quieter one on Combo and
+    /// Stage, the microphone's on Prewar, both channels at once on Lagoon.
+    #[param(name = "Input", group = "Amp", default = 0)]
+    pub jack: EnumParam<JackP>,
     #[param(name = "Volume", group = "Amp", range = "linear(0, 1)", default = 0.4, format = "fmt_dial")]
     pub volume: FloatParam,
     #[param(name = "Treble", group = "Amp", range = "linear(0, 1)", default = 0.75, format = "fmt_dial")]
@@ -153,6 +179,12 @@ pub struct KauaitarParams {
     pub echo: FloatParam,
     #[param(name = "Echo Time", short_name = "Time", group = "Amp", range = "linear(0.05, 0.6)", default = 0.14, format = "fmt_time")]
     pub echo_time: FloatParam,
+    /// A second loudspeaker in the same hall …
+    #[param(name = "Second Speaker", short_name = "Speaker 2", group = "Amp", range = "linear(0, 1)", default = 0.3, unit = "%")]
+    pub far: FloatParam,
+    /// … and how far from the first.
+    #[param(name = "Speaker Distance", short_name = "Distance", group = "Amp", range = "linear(2, 20)", default = 10.7, format = "fmt_m")]
+    pub far_at: FloatParam,
     #[param(name = "Room", group = "Amp", range = "linear(0, 1)", default = 0.25, unit = "%")]
     pub room: FloatParam,
     /// Hum and hiss, 100 % as built.
@@ -196,6 +228,9 @@ impl KauaitarParams {
     pub fn fmt_mm(&self, v: f64) -> String {
         format!("{v:.0} mm")
     }
+    pub fn fmt_m(&self, v: f64) -> String {
+        format!("{v:.1} m")
+    }
     pub fn fmt_dial(&self, v: f64) -> String {
         format!("{:.1}", 10.0 * v)
     }
@@ -218,12 +253,12 @@ impl KauaitarParams {
             _ => "Rusty".into(),
         }
     }
+    /// Three microphones and what lies between them: two dynamic ones and a
+    /// ribbon. The pre-war amplifier has one, and three loudspeakers.
     pub fn fmt_mic(&self, v: f64) -> String {
-        match v {
-            v if v < 0.33 => "Cap".into(),
-            v if v < 0.66 => "Cone".into(),
-            _ => "Edge".into(),
-        }
+        let at = (3.0 * v + 0.5) as usize;
+        let names = if self.amp.value() == AmpP::Prewar { ["Bright", "Middle", "Warm", "Dark"] } else { ["Cap", "Cone", "Edge", "Ribbon"] };
+        names[at.min(3)].into()
     }
 
     pub fn controls(&self) -> Controls {
@@ -247,6 +282,7 @@ impl KauaitarParams {
                 mpe: self.mpe.value(),
             },
             bar_noise: self.bar_noise.value(),
+            steel: STEELS[self.steel.value().to_index().min(2)],
             ghost: self.ghost.value(),
             build: BUILDS[self.build.value().to_index().min(2)],
             tuning: TUNINGS[self.tuning.value().to_index().min(7)],
@@ -256,7 +292,8 @@ impl KauaitarParams {
             a4: self.a4.value(),
             pedal: self.pedal.value(),
             swell: self.swell.value(),
-            amp: AMPS[self.amp.value().to_index().min(2)],
+            amp: AMPS[self.amp.value().to_index().min(4)],
+            second_jack: self.jack.value().to_index() == 1,
             knobs: AmpKnobs {
                 volume: self.volume.value(),
                 treble: self.treble.value(),
@@ -270,6 +307,8 @@ impl KauaitarParams {
             mic: self.mic.value(),
             echo: self.echo.value(),
             echo_time: self.echo_time.value(),
+            far: self.far.value(),
+            far_at: self.far_at.value(),
             room: self.room.value(),
             noise: self.noise.value(),
             output_db: self.output.value(),
@@ -291,6 +330,7 @@ pub fn set_named(c: &mut Controls, key: &str, v: f64) -> bool {
         "rate" => h.vib_hz = f,
         "delay" => h.vib_delay = f,
         "bar_noise" => c.bar_noise = f,
+        "steel" => c.steel = STEELS[i.min(2)],
         "ghost" => c.ghost = f,
         "loose" => h.loose = f,
         "bend_range" => h.bend_range = f,
@@ -310,7 +350,8 @@ pub fn set_named(c: &mut Controls, key: &str, v: f64) -> bool {
         "a4" => c.a4 = f,
         "pedal" => c.pedal = f,
         "swell" => c.swell = f,
-        "amp" => c.amp = AMPS[i.min(2)],
+        "amp" => c.amp = AMPS[i.min(4)],
+        "jack" => c.second_jack = v >= 0.5,
         "volume" => c.knobs.volume = f,
         "treble" => c.knobs.treble = f,
         "middle" => c.knobs.middle = f,
@@ -322,6 +363,8 @@ pub fn set_named(c: &mut Controls, key: &str, v: f64) -> bool {
         "mic" => c.mic = f,
         "echo" => c.echo = f,
         "echo_time" => c.echo_time = f,
+        "far" => c.far = f,
+        "far_at" => c.far_at = f,
         "room" => c.room = f,
         "noise" => c.noise = f,
         "output" => c.output_db = f,

@@ -12,12 +12,12 @@
 //! below it, at the same scale: that is the [`ruler`].
 
 use super::Ctx;
-use super::controls::{Handle, asleep, enum_index, handles, note_name};
+use super::controls::{Handle, asleep, enum_index, handles, metal, note_name};
 use super::paint::*;
 use crate::dsp::NS;
 use crate::dsp::strings::TUNINGS;
 use crate::params::KauaitarParamsParamId as P;
-use crate::params::load_f32;
+use crate::params::{STEELS, load_f32};
 use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::Ordering;
@@ -297,7 +297,8 @@ pub fn picture(ui: &mut Ui, ctx: &Ctx, k: Look, a: Rect) -> bool {
         }
     }
 
-    canoe(&pt, k, &z, (0..n).map(|s| pos2(stop(s), z.y(s as f32))).collect(), mem.lean, held);
+    let skin = metal(k, STEELS[enum_index(ctx, P::Steel, STEELS.len())]);
+    canoe(&pt, k, &z, (0..n).map(|s| pos2(stop(s), z.y(s as f32))).collect(), mem.lean, held, skin);
     stars(&pt, k, &z, mem.bar, true);
     moves
 }
@@ -329,7 +330,7 @@ fn stars(pt: &Painter, k: Look, z: &Scene, bar: f32, lit: bool) {
 
 /// The bar, from the lowest string up, with a hull below it and a sail on
 /// top. When the keys ask for what no straight bar can do, the mast bends.
-fn canoe(pt: &Painter, k: Look, z: &Scene, stops: Vec<Pos2>, lean: f32, held: u32) {
+fn canoe(pt: &Painter, k: Look, z: &Scene, stops: Vec<Pos2>, lean: f32, held: u32, (skin, glint): (Color32, Color32)) {
     let g = k.g;
     let u = z.unit;
     let h = z.a.height();
@@ -364,17 +365,17 @@ fn canoe(pt: &Painter, k: Look, z: &Scene, stops: Vec<Pos2>, lean: f32, held: u3
     ribbon(pt, &up, &down, g.solid);
     line(pt, vec![hull + vec2(-0.52 * long, 0.070 * h), hull + vec2(0.60 * long, 0.070 * h)], 2.0 * u.max(0.7), g.ink);
 
-    // The mast: steel, with a glint along it.
+    // The mast: steel, brass or glass, with a glint along it.
     let mut mast = vec![hull];
     mast.extend(stops.iter().copied());
     mast.push(foot);
     let w = (11.0 * u).clamp(5.0, 24.0);
     pt.add(egui::Shape::line(mast.clone(), Stroke::new(w + 2.4 * u.max(0.7), g.ink)));
-    line(pt, mast.clone(), w, g.solid);
-    pt.add(egui::Shape::line(stops.iter().map(|p| *p - vec2(0.18 * w, 0.0)).collect(), Stroke::new(0.14 * w, g.paper)));
+    line(pt, mast.clone(), w, skin);
+    pt.add(egui::Shape::line(stops.iter().map(|p| *p - vec2(0.18 * w, 0.0)).collect(), Stroke::new(0.14 * w, glint)));
     for (s, p) in stops.iter().enumerate() {
         if held >> s & 1 == 1 {
-            pt.circle_filled(*p, 0.42 * w, g.paper);
+            pt.circle_filled(*p, 0.42 * w, if skin == g.solid { g.paper } else { g.red });
         }
     }
 }

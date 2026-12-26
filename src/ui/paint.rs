@@ -39,8 +39,9 @@ pub struct Ground {
     pub blue: Color32,
     /// The guitar's body.
     pub body: Color32,
-    /// The colour of each group of controls: bar, picks, guitar, amplifier.
-    pub accent: [Color32; 4],
+    /// The colour of each group of controls: bar, picks, guitar, amplifier,
+    /// hall.
+    pub accent: [Color32; 5],
 }
 
 pub const GROUNDS: [Ground; 3] = [
@@ -58,7 +59,7 @@ pub const GROUNDS: [Ground; 3] = [
         green: rgb(0x3DB882),
         blue: rgb(0x74C7EA),
         body: rgb(0xFFC71F),
-        accent: [rgb(0xFFC71F), rgb(0xFBF6E9), rgb(0x3DB882), rgb(0x74C7EA)],
+        accent: [rgb(0xFFC71F), rgb(0xFBF6E9), rgb(0x3DB882), rgb(0x74C7EA), rgb(0xFFA24A)],
     },
     Ground {
         ground: rgb(0xF2A83A),
@@ -74,7 +75,7 @@ pub const GROUNDS: [Ground; 3] = [
         green: rgb(0x167652),
         blue: rgb(0x1B4796),
         body: rgb(0x1B4796),
-        accent: [rgb(0x1B4796), rgb(0xFFF7E3), rgb(0x167652), rgb(0x1B4796)],
+        accent: [rgb(0x1B4796), rgb(0xFFF7E3), rgb(0x167652), rgb(0x1B4796), rgb(0xFFF1B8)],
     },
     Ground {
         ground: rgb(0xBCE2D1),
@@ -90,7 +91,7 @@ pub const GROUNDS: [Ground; 3] = [
         green: rgb(0x1C8558),
         blue: rgb(0x1E5CB3),
         body: rgb(0xF09A35),
-        accent: [rgb(0xEA8A1C), rgb(0xFFFDF5), rgb(0x1C8558), rgb(0x1E5CB3)],
+        accent: [rgb(0xEA8A1C), rgb(0xFFFDF5), rgb(0x1C8558), rgb(0x1E5CB3), rgb(0xFFC71F)],
     },
 ];
 
