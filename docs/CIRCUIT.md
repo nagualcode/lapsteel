@@ -310,10 +310,10 @@ One core of a cloud server (Xeon, 2.1 GHz), 48 kHz, times faster than real time,
 
 | | |
 |---|---|
-| Unit and plug-in tests | 79, with the allocation checker on (and a test that it can fail); once more with overflow checks |
+| Unit and plug-in tests | 78, with the allocation checker on (and a test that it can fail); once more with overflow checks |
 | The amplifiers | start at rest at every rate (under 50 mV of a thump); every knob at either end with 3 V of noise and square waves; distortion products off the harmonic grid under −99 dB; volts against the drawing |
-| `pluginval` 1.0.4, strictness 10, in continuous integration (macOS, Windows, Linux), editor tests skipped | see the release |
-| `auval -strict` on the Audio Unit, in continuous integration | see the release |
+| macOS (Apple Silicon), Windows, Linux in continuous integration | built; the same tests; `pluginval` at strictness 10, editor tests skipped: pass on all three; `auval -strict` on the Audio Unit: pass |
+| `clap-validator` | not run again since 0.2.0 |
 | Speed on ARM, or on any desktop computer | **not measured** |
 | Any DAW | **not tested** |
 | MPE and MIDI 2.0 with a real controller | **not tested** |
